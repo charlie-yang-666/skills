@@ -401,8 +401,16 @@ def block_03_rdpm_grade(session_data=None):
         if degassingrank:
             RDPM_3 = get_best_value(degassingrank)
         else:
-            # 無除氣孔資料：YM → 2-1、S2/S2A/KF → 2-2、其它 → 2-3
-            RDPM_3 = _T({'YM': 'Core_02_1:2-1', 'S2': 'Core_02_1:2-2', 'S2A': 'Core_02_1:2-2', 'KF': 'Core_02_1:2-2'}.get(factory, 'Core_02_1:2-3'), 1)
+            # No degassing-hole values use each factory's existing invalid/other-format branch;
+            # there is no separate no-data branch.
+            fallback = {
+                'YM': ('Core_02_1:2-1', 4),       # non-numeric / unparseable format -> P+
+                'S2': ('Core_02_1:2-2', 3),       # non-numeric -> configured blank result
+                'S2A': ('Core_02_1:2-2', 3),
+                'KF': ('Core_02_1:2-2', 3),
+            }
+            fallback_node, fallback_branch = fallback.get(factory, ('Core_02_1:2-3', 3))
+            RDPM_3 = _T(fallback_node, fallback_branch)
             degassing_area = ''
 
     else:

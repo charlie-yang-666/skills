@@ -1,6 +1,6 @@
--- Reconcile the existing S3 node to the supplied FlowNodeConfig rules.
--- Missing Degassing hole data is handled by backend branch 3 (其它格式), not a new branch.
--- Updates existing branches 2-7 and removes the obsolete branch 1 (無除氣孔資料).
+-- Reconcile the existing factory rules to the supplied FlowNodeConfig table.
+-- No-data cases use each node's existing invalid/other-format branch; no separate no-data branch is kept.
+-- Updates S3 branches 2-7 and removes obsolete no-data branch 1 from YM, S2/S2A/KF, and S3.
 -- This script does not connect to or execute against any database here.
 
 DECLARE @S3Branches TABLE (
@@ -16,6 +16,18 @@ INSERT INTO @S3Branches VALUES
 (5, N'面積<100', N'P+'),
 (6, N'面積>200', N'P+'),
 (7, N'layerA空白', N'M');
+
+DECLARE @ObsoleteNoDataBranches TABLE (
+    node_id NVARCHAR(50) PRIMARY KEY,
+    branch_index INT NOT NULL,
+    remark NVARCHAR(200) NOT NULL,
+    true_value NVARCHAR(100) NOT NULL
+);
+
+INSERT INTO @ObsoleteNoDataBranches VALUES
+(N'Core_02_1:2-1', 1, N'無除氣孔資料', N'P+'),
+(N'Core_02_1:2-2', 1, N'無除氣孔資料', N'P+'),
+(N'Core_02_1:2-3', 1, N'無除氣孔資料', N'P+');
 
 SET XACT_ABORT ON;
 
@@ -37,21 +49,28 @@ BEGIN TRY
     ) <> 6
         THROW 50042, 'Expected all six Core_02_1:2-3 branches (2-7) to exist; no rows were changed.', 1;
 
-    IF (
-        SELECT COUNT(*) FROM [TPLM].[dbo].[FlowNodeConfig]
-        WHERE node_id = N'Core_02_1:2-3' AND branch_index = 1
-    ) > 1
-        THROW 50043, 'More than one S3 branch 1 exists; review before deleting.', 1;
+    IF EXISTS (
+        SELECT target.node_id, target.branch_index
+        FROM [TPLM].[dbo].[FlowNodeConfig] AS target
+        JOIN @ObsoleteNoDataBranches AS obsolete
+          ON obsolete.node_id = target.node_id
+         AND obsolete.branch_index = target.branch_index
+        GROUP BY target.node_id, target.branch_index
+        HAVING COUNT(*) > 1
+    )
+        THROW 50043, 'Duplicate obsolete no-data branches found; review before deleting.', 1;
 
     IF EXISTS (
-        SELECT 1 FROM [TPLM].[dbo].[FlowNodeConfig]
-        WHERE node_id = N'Core_02_1:2-3'
-          AND branch_index = 1
-          AND (ISNULL(remark, N'') <> N'無除氣孔資料'
-               OR ISNULL([True], N'') <> N'P+'
-               OR ISNULL(next_node_id, N'') <> N'')
+        SELECT 1
+        FROM [TPLM].[dbo].[FlowNodeConfig] AS target
+        JOIN @ObsoleteNoDataBranches AS obsolete
+          ON obsolete.node_id = target.node_id
+         AND obsolete.branch_index = target.branch_index
+        WHERE ISNULL(target.remark, N'') <> obsolete.remark
+           OR ISNULL(target.[True], N'') <> obsolete.true_value
+           OR ISNULL(target.next_node_id, N'') <> N''
     )
-        THROW 50044, 'S3 branch 1 does not match the expected obsolete no-data row; review before deleting.', 1;
+        THROW 50044, 'An obsolete branch does not match the expected no-data row; review before deleting.', 1;
 
     UPDATE target
        SET [True] = source.true_value,
@@ -68,12 +87,14 @@ BEGIN TRY
     IF @@ROWCOUNT <> 6
         THROW 50045, 'Expected to update exactly six S3 branches (2-7).', 1;
 
-    DELETE FROM [TPLM].[dbo].[FlowNodeConfig]
-    WHERE node_id = N'Core_02_1:2-3'
-      AND branch_index = 1
-      AND remark = N'無除氣孔資料'
-      AND [True] = N'P+'
-      AND ISNULL(next_node_id, N'') = N'';
+    DELETE target
+    FROM [TPLM].[dbo].[FlowNodeConfig] AS target
+    JOIN @ObsoleteNoDataBranches AS obsolete
+      ON obsolete.node_id = target.node_id
+     AND obsolete.branch_index = target.branch_index
+     AND obsolete.remark = target.remark
+     AND obsolete.true_value = target.[True]
+    WHERE ISNULL(target.next_node_id, N'') = N'';
 
     UPDATE [TPLM].[dbo].[FlowNodeConfig]
        SET remark = N'S3'
