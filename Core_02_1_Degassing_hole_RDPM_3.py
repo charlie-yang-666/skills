@@ -78,9 +78,9 @@ def block_03_rdpm_grade(session_data=None):
         stru_3 = [f'structure_{i}' for i in range(65, 83)]
         stru_4 = [f'structure_{i}' for i in range(140, 147)]
 
-        # 批次查詢 stru_1~stru_4；YM 額外查詢 layerA1~layerA50
+        # YM and S3 also need layerA1~layerA50 for their factory-specific checks.
         _all_stru_fields = stru_2 + stru_1 + stru_3 + stru_4
-        if factory == 'YM':
+        if factory in ('YM', 'S3'):
             _all_stru_fields += [f'layerA{i}' for i in range(1, 51)]
         _placeholders = ','.join('?' for _ in _all_stru_fields)
         cursor.execute(f"""
@@ -287,6 +287,71 @@ def block_03_rdpm_grade(session_data=None):
                     print('  材料分類：其他材料，依圓孔面積判斷')
 
                 print(f'  該層評等：{degassingrank[-1]}')
+
+        elif factory == 'S3':
+            # S3: use layerA1~50 with the matching structure field from 02-1 (1).csv.
+            layer_names = [f'layerA{i}' for i in range(1, 51)]
+            structure_names = (
+                [f'structure_{i + 10}' for i in range(1, 19)] +
+                [f'structure_{i + 100}' for i in range(19, 26)] +
+                [f'structure_{i + 39}' for i in range(26, 44)] +
+                [f'structure_{i + 96}' for i in range(44, 51)]
+            )
+            layer_to_structure = dict(zip(layer_names, structure_names))
+            min_area = math.pi * (100 / 2) ** 2
+            max_area = math.pi * (200 / 2) ** 2
+            degassingrank = []
+            numeric_pattern = r'^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$'
+            rectangle_pattern = (
+                r'^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[xX]\s*'
+                r'([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*$'
+            )
+
+            for layer_name in layer_names:
+                layer_value = _to_empty(_stru_map.get(layer_name))
+                structure_value = _to_empty(_stru_map.get(layer_to_structure[layer_name]))
+
+                if not layer_value:
+                    degassingrank.append(_T('Core_02_1:2-3', 7))
+                    continue
+                if not structure_value:
+                    degassingrank.append(_T('Core_02_1:2-3', 1))
+                    continue
+                if structure_value.upper() in ('N/A', 'N.A.', 'NA'):
+                    degassingrank.append(_T('Core_02_1:2-3', 2))
+                    continue
+
+                area = None
+                rectangle_match = re.match(rectangle_pattern, structure_value)
+                if rectangle_match:
+                    try:
+                        width = float(rectangle_match.group(1))
+                        height = float(rectangle_match.group(2))
+                        candidate_area = width * height
+                        if (width >= 0 and height >= 0 and math.isfinite(width)
+                                and math.isfinite(height) and math.isfinite(candidate_area)):
+                            area = candidate_area
+                    except (ValueError, OverflowError):
+                        pass
+                elif re.match(numeric_pattern, structure_value):
+                    try:
+                        diameter = float(structure_value)
+                        candidate_area = math.pi * (diameter / 2) ** 2
+                        if math.isfinite(diameter) and math.isfinite(candidate_area):
+                            area = candidate_area
+                    except (ValueError, OverflowError):
+                        pass
+
+                if area is None:
+                    degassingrank.append(_T('Core_02_1:2-3', 3))
+                elif area > max_area:
+                    degassingrank.append(_T('Core_02_1:2-3', 6))
+                elif area >= min_area:
+                    degassingrank.append(_T('Core_02_1:2-3', 4))
+                else:
+                    degassingrank.append(_T('Core_02_1:2-3', 5))
+
+                degassing_area = area if area is not None else 0
 
         else:
             # 濾掉空值（含 'None' / 空白）
