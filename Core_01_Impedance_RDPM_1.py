@@ -125,8 +125,8 @@ def block_01_rdpm_grade(session_data=None):
         imp_check_values = up_value[:len(layer_what)]
 
         def evaluate_layer_grade(layer_node_id='Core_01:4-1'):
-            # The legacy path uses Core_01:4-1. H3 and KF pass independent
-            # node IDs so users can customize each site's results separately.
+            # The legacy path uses Core_01:4-1. H3 and KF both use the
+            # shared Core_01:7-1 node for editable layer results.
             _core_fields = core_list[:len(layer_what)]
             _core_map = {}
             if _core_fields:
@@ -158,13 +158,13 @@ def block_01_rdpm_grade(session_data=None):
             return min(grades, key=lambda grade: priority.get(grade, 5)) if grades else ''
 
         if partnum_value in h3_kf_partnums:
-            # H3 and KF intentionally use separate FlowNodeConfig nodes so
-            # users can customize each site's output independently.
-            site_nodes = {
-                'H3': ('Core_01:5-1', 'Core_01:6-1', 'Core_01:7-1'),
-                'KF': ('Core_01:8-1', 'Core_01:9-1', 'Core_01:10-1'),
-            }
-            monitor_node, tolerance_node, layer_node = site_nodes[partnum_value]
+            # H3 and KF intentionally share one FlowNodeConfig path so users
+            # can customize the same outputs for both sites.
+            monitor_node, tolerance_node, layer_node = (
+                'Core_01:5-1',
+                'Core_01:6-1',
+                'Core_01:7-1',
+            )
 
             # CSV decision tree: non-text, YES, NO, and other text each use
             # their own configurable result branch.

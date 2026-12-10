@@ -1,6 +1,6 @@
--- Separate H3 and KF FlowNodeConfig results so users can customize them
--- independently. This adds Core_01:5-1 through Core_01:10-1; it does not
--- alter the existing legacy nodes Core_01:2-1 through Core_01:4-1.
+-- H3 and KF share FlowNodeConfig nodes so users can customize their outputs
+-- together. This adds Core_01:5-1 through Core_01:7-1 and routes both sites
+-- to that path; it does not alter legacy nodes Core_01:2-1 through Core_01:4-1.
 -- Review node ID availability before running against TPLM.
 
 DECLARE @Nodes TABLE (
@@ -16,32 +16,19 @@ DECLARE @Nodes TABLE (
 );
 
 INSERT INTO @Nodes VALUES
--- H3: special_395 checks
-(N'Core_01:5-1', 1, NULL, NULL, N'不為文字', N'P+', N'H3 判斷 special_395', N'special_395', NULL),
-(N'Core_01:5-1', 2, NULL, NULL, N'YES',       N'',   N'H3 判斷 special_395', N'special_395', N'Core_01:6-1'),
-(N'Core_01:5-1', 3, NULL, NULL, N'NO',        N'M',  N'H3 判斷 special_395', N'special_395', NULL),
-(N'Core_01:5-1', 4, NULL, NULL, N'其它',      N'P+', N'H3 判斷 special_395', N'special_395', NULL),
--- H3: special_54 tolerance checks
-(N'Core_01:6-1', 1, NULL, NULL, N'>=10',     N'',   N'H3 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', N'Core_01:7-1'),
-(N'Core_01:6-1', 2, NULL, NULL, N'<10',      N'P+', N'H3 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', NULL),
-(N'Core_01:6-1', 3, NULL, NULL, N'非數字',  N'P+', N'H3 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', NULL),
--- H3: layer checks
-(N'Core_01:7-1', 1, NULL, NULL, N'阻抗層空白', N'M',  N'H3 判斷各層材料', N'LAYER', NULL),
-(N'Core_01:7-1', 2, NULL, NULL, N'含Core或P.P', N'P+', N'H3 判斷各層材料', N'LAYER', NULL),
-(N'Core_01:7-1', 3, NULL, NULL, N'其它',       N'M',  N'H3 判斷各層材料', N'LAYER', NULL),
--- KF: independent special_395 checks
-(N'Core_01:8-1', 1, NULL, NULL, N'不為文字', N'P+', N'KF 判斷 special_395', N'special_395', NULL),
-(N'Core_01:8-1', 2, NULL, NULL, N'YES',       N'',   N'KF 判斷 special_395', N'special_395', N'Core_01:9-1'),
-(N'Core_01:8-1', 3, NULL, NULL, N'NO',        N'M',  N'KF 判斷 special_395', N'special_395', NULL),
-(N'Core_01:8-1', 4, NULL, NULL, N'其它',      N'P+', N'KF 判斷 special_395', N'special_395', NULL),
--- KF: independent special_54 tolerance checks
-(N'Core_01:9-1', 1, NULL, NULL, N'>=10',    N'',   N'KF 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', N'Core_01:10-1'),
-(N'Core_01:9-1', 2, NULL, NULL, N'<10',     N'P+', N'KF 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', NULL),
-(N'Core_01:9-1', 3, NULL, NULL, N'非數字', N'P+', N'KF 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', NULL),
--- KF: independent layer checks
-(N'Core_01:10-1', 1, NULL, NULL, N'阻抗層空白', N'M',  N'KF 判斷各層材料', N'LAYER', NULL),
-(N'Core_01:10-1', 2, NULL, NULL, N'含Core或P.P', N'P+', N'KF 判斷各層材料', N'LAYER', NULL),
-(N'Core_01:10-1', 3, NULL, NULL, N'其它',       N'M',  N'KF 判斷各層材料', N'LAYER', NULL);
+-- H3/KF: special_395 checks
+(N'Core_01:5-1', 1, NULL, NULL, N'不為文字', N'P+', N'H3/KF 判斷 special_395', N'special_395', NULL),
+(N'Core_01:5-1', 2, NULL, NULL, N'YES',       N'',   N'H3/KF 判斷 special_395', N'special_395', N'Core_01:6-1'),
+(N'Core_01:5-1', 3, NULL, NULL, N'NO',        N'M',  N'H3/KF 判斷 special_395', N'special_395', NULL),
+(N'Core_01:5-1', 4, NULL, NULL, N'其它',      N'P+', N'H3/KF 判斷 special_395', N'special_395', NULL),
+-- H3/KF: special_54 tolerance checks
+(N'Core_01:6-1', 1, NULL, NULL, N'>=10',     N'',   N'H3/KF 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', N'Core_01:7-1'),
+(N'Core_01:6-1', 2, NULL, NULL, N'<10',      N'P+', N'H3/KF 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', NULL),
+(N'Core_01:6-1', 3, NULL, NULL, N'非數字',  N'P+', N'H3/KF 判斷 Impedance tolerance', N'Impedance (ohm) tolerance', NULL),
+-- H3/KF: layer checks
+(N'Core_01:7-1', 1, NULL, NULL, N'阻抗層空白', N'M',  N'H3/KF 判斷各層材料', N'LAYER', NULL),
+(N'Core_01:7-1', 2, NULL, NULL, N'含Core或P.P', N'P+', N'H3/KF 判斷各層材料', N'LAYER', NULL),
+(N'Core_01:7-1', 3, NULL, NULL, N'其它',       N'M',  N'H3/KF 判斷各層材料', N'LAYER', NULL);
 
 SET XACT_ABORT ON;
 
@@ -91,7 +78,7 @@ BEGIN TRY
     INSERT INTO [TPLM].[dbo].[FlowNodeConfig]
         (node_id, branch_index, threshold_value, [operator], remark, [True], memo, parameter_remark, next_node_id)
     VALUES
-        (N'Core_01:1-1', 3, NULL, NULL, N'KF', N'', N'判斷廠區', N'', N'Core_01:8-1');
+        (N'Core_01:1-1', 3, NULL, NULL, N'KF', N'', N'判斷廠區', N'', N'Core_01:5-1');
 
     COMMIT TRANSACTION;
 END TRY
