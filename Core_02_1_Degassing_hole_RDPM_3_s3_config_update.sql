@@ -45,7 +45,7 @@ BEGIN TRY
     UPDATE target
        SET [True] = source.true_value,
            remark = source.remark,
-           memo = N'判斷S3除氣孔',
+           memo = N'判斷Degassing hole',
            parameter_remark = N'',
            threshold_value = ISNULL(target.threshold_value, N''),
            [operator] = ISNULL(target.[operator], N''),
@@ -61,7 +61,7 @@ BEGIN TRY
     INSERT INTO [TPLM].[dbo].[FlowNodeConfig]
         (node_id, branch_index, threshold_value, [operator], remark, [True], memo, parameter_remark, next_node_id)
     SELECT N'Core_02_1:2-3', source.branch_index, N'', N'', source.remark,
-           source.true_value, N'判斷S3除氣孔', N'', N''
+           source.true_value, N'判斷Degassing hole', N'', N''
     FROM @S3Branches AS source
     WHERE source.branch_index IN (6, 7);
 

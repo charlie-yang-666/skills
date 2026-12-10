@@ -289,7 +289,7 @@ def block_03_rdpm_grade(session_data=None):
                 print(f'  該層評等：{degassingrank[-1]}')
 
         elif factory == 'S3':
-            # S3: use layerA1~50 with the matching structure field from 02-1 (1).csv.
+            # S3: judge Degassing hole data from layerA1~50 and each matching structure field.
             layer_names = [f'layerA{i}' for i in range(1, 51)]
             structure_names = (
                 [f'structure_{i + 10}' for i in range(1, 19)] +
@@ -312,9 +312,11 @@ def block_03_rdpm_grade(session_data=None):
                 structure_value = _to_empty(_stru_map.get(layer_to_structure[layer_name]))
 
                 if not layer_value:
+                    # Branch 7: layerA is blank -> M.
                     degassingrank.append(_T('Core_02_1:2-3', 7))
                     continue
                 if not structure_value:
+                    # Branch 1: layerA exists but Degassing hole data is absent -> P+.
                     degassingrank.append(_T('Core_02_1:2-3', 1))
                     continue
                 if structure_value.upper() in ('N/A', 'N.A.', 'NA'):
