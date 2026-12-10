@@ -17,18 +17,18 @@ DECLARE @Nodes TABLE (
 
 INSERT INTO @Nodes VALUES
 -- H3/KF: special_395 checks
-(N'Core_01:5-1', 1, NULL, NULL, N'不為文字', N'P+', N'H3/KF 判斷 special_395', N'', NULL),
-(N'Core_01:5-1', 2, NULL, NULL, N'YES',       N'',   N'H3/KF 判斷 special_395', N'', N'Core_01:6-1'),
-(N'Core_01:5-1', 3, NULL, NULL, N'NO',        N'M',  N'H3/KF 判斷 special_395', N'', NULL),
-(N'Core_01:5-1', 4, NULL, NULL, N'其它',      N'P+', N'H3/KF 判斷 special_395', N'', NULL),
+(N'Core_01:5-1', 1, N'', N'', N'不為文字', N'P+', N'H3/KF 判斷 special_395', N'', N''),
+(N'Core_01:5-1', 2, N'', N'', N'YES',       N'',   N'H3/KF 判斷 special_395', N'', N'Core_01:6-1'),
+(N'Core_01:5-1', 3, N'', N'', N'NO',        N'M',  N'H3/KF 判斷 special_395', N'', N''),
+(N'Core_01:5-1', 4, N'', N'', N'其它',      N'P+', N'H3/KF 判斷 special_395', N'', N''),
 -- H3/KF: special_54 tolerance checks
-(N'Core_01:6-1', 1, NULL, NULL, N'>=10',     N'',   N'H3/KF 判斷 Impedance tolerance', N'', N'Core_01:7-1'),
-(N'Core_01:6-1', 2, NULL, NULL, N'<10',      N'P+', N'H3/KF 判斷 Impedance tolerance', N'', NULL),
-(N'Core_01:6-1', 3, NULL, NULL, N'非數字',  N'P+', N'H3/KF 判斷 Impedance tolerance', N'', NULL),
+(N'Core_01:6-1', 1, N'', N'', N'>=10',     N'',   N'H3/KF 判斷 Impedance tolerance', N'', N'Core_01:7-1'),
+(N'Core_01:6-1', 2, N'', N'', N'<10',      N'P+', N'H3/KF 判斷 Impedance tolerance', N'', N''),
+(N'Core_01:6-1', 3, N'', N'', N'非數字',  N'P+', N'H3/KF 判斷 Impedance tolerance', N'', N''),
 -- H3/KF: layer checks
-(N'Core_01:7-1', 1, NULL, NULL, N'阻抗層空白', N'M',  N'H3/KF 判斷各層材料', N'', NULL),
-(N'Core_01:7-1', 2, NULL, NULL, N'含Core或P.P', N'P+', N'H3/KF 判斷各層材料', N'', NULL),
-(N'Core_01:7-1', 3, NULL, NULL, N'其它',       N'M',  N'H3/KF 判斷各層材料', N'', NULL);
+(N'Core_01:7-1', 1, N'', N'', N'阻抗層空白', N'M',  N'H3/KF 判斷各層材料', N'', N''),
+(N'Core_01:7-1', 2, N'', N'', N'含Core或P.P', N'P+', N'H3/KF 判斷各層材料', N'', N''),
+(N'Core_01:7-1', 3, N'', N'', N'其它',       N'M',  N'H3/KF 判斷各層材料', N'', N'');
 
 SET XACT_ABORT ON;
 

@@ -1,5 +1,5 @@
--- Group H3 and KF into one factory branch and remove any obsolete KF-only nodes.
--- This script also accepts the already-grouped state, so it can be safely rerun.
+-- Group H3 and KF into one factory branch, remove obsolete KF-only nodes,
+-- and replace NULLs in the shared rows with empty strings. Safe to rerun.
 
 SET XACT_ABORT ON;
 
@@ -65,7 +65,10 @@ BEGIN TRY
     DELETE FROM [TPLM].[dbo].[FlowNodeConfig] WHERE node_id = N'Core_01:10-1';
 
     UPDATE [TPLM].[dbo].[FlowNodeConfig]
-       SET parameter_remark = N''
+       SET parameter_remark = N'',
+           threshold_value = ISNULL(threshold_value, N''),
+           [operator] = ISNULL([operator], N''),
+           next_node_id = ISNULL(next_node_id, N'')
      WHERE node_id IN (N'Core_01:5-1', N'Core_01:6-1', N'Core_01:7-1');
 
     COMMIT TRANSACTION;
