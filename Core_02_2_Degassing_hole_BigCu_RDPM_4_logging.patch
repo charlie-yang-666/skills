@@ -1,0 +1,118 @@
+--- a/Core_02_2_Degassing_hole_BigCu_RDPM_4.py
++++ b/Core_02_2_Degassing_hole_BigCu_RDPM_4.py
+@@ -22,6 +22,7 @@
+         WHERE web_parameter='partnum' AND username = ?
+     """, name)
+     factory = cursor.fetchone().itemwhat
++    print(f'[RDPM_4] factory={factory!r}')
+ 
+     # ---------- 結果字串改抓 FlowNodeConfig 的 TRUE 欄；判斷條件維持寫死 ----------
+     # [True] 是 SQL 保留字要加中括號；用 AS 取別名，避開 Python 關鍵字的問題
+@@ -66,6 +67,7 @@
+             WHERE variablename IN ({_stru_placeholders}) AND username = ?
+         """, structure_layers + [name])
+         _stru_map = {r.variablename: r.variablevalue for r in cursor.fetchall()}
++        print(f'[RDPM_4][{factory}] structure fields: requested={len(structure_layers)}, found={len(_stru_map)}')
+ 
+         values = []
+ 
+@@ -95,18 +97,20 @@
+                 values.append(s)   # 保留原始字串，後面判斷成 ?
+ 
+ 
+-        for v in values:
++        for layer, v in zip(structure_layers, values):
+             if v == '':
+-                RDPM4_temp.append(_T('Core_02_2:2-1', 1))
+-
++                branch = 1
+             elif isinstance(v, (int, float)):
+-                if v > 40:
+-                    RDPM4_temp.append(_T('Core_02_2:2-1', 2))
+-                else:
+-                    RDPM4_temp.append(_T('Core_02_2:2-1', 3))
+-
++                branch = 2 if v > 40 else 3
+             else:
+-                RDPM4_temp.append(_T('Core_02_2:2-1', 4))
++                branch = 4
++
++            result = _T('Core_02_2:2-1', branch)
++            RDPM4_temp.append(result)
++            print(
++                f'[RDPM_4][{factory}] {layer}: raw={_stru_map.get(layer)!r}, '
++                f'parsed={v!r} -> Core_02_2:2-1 branch {branch}, result={result!r}'
++            )
+ 
+ 
+         def get_best_value(values):
+@@ -116,7 +120,7 @@
+ 
+         RDPM_4 = get_best_value(RDPM4_temp) if RDPM4_temp else ''
+ 
+-        print(RDPM_4)
++        print(f'[RDPM_4][{factory}] priority-selected result={RDPM_4!r}; candidates={RDPM4_temp!r}')
+     elif factory=='H3':#還要確認一下，先看Type再看面積，然後要配合02-1. Degassing hole的list去算
+         stru_1 = [f'structure_{i}' for i in range(28, 10, -1)]
+         stru_2 = [f'structure_{i}' for i in range(125, 118, -1)]
+@@ -153,8 +157,10 @@
+         )
+         print(f"all_values: {(all_values)}")
+         all_values = [v for v in all_values if v != '']
++        print(f'[RDPM_4][H3] degassing fields: requested={len(stru_1 + stru_2 + stru_3 + stru_4)}, nonblank={len(all_values)}')
+         # 2. 大銅面面積(mm2) Area - Top/Bot Layer
+         area_values = get_stru_values_list(top_layers + bot_layers)
++        print(f'[RDPM_4][H3] area fields: requested={len(top_layers + bot_layers)}, found={sum(bool(str(v).strip()) for v in area_values if v is not None)}')
+         area_100 = math.pi * (100 / 2) ** 2
+ 
+         # ============================================================
+@@ -181,6 +187,7 @@
+             WHERE web_parameter IN ({_cell_placeholders}) AND CellName = ?
+         """, material_layers + [name])
+         _cell_map = {r.web_parameter: r.Value for r in cursor.fetchall()}
++        print(f'[RDPM_4][H3] material fields: requested={len(material_layers)}, found={len(_cell_map)}')
+ 
+         customer_RM=[]
+         for layename in material_layers:
+@@ -206,8 +213,10 @@
+             for row in rows
+         ]
+         H3_ABF = list(set(row['Material'] for row in bigcu_table))
++        print(f'[RDPM_4][H3] BigCu rows={len(bigcu_table)}, material types={len(H3_ABF)}')
+ 
+         for i in range(len(material_layers)):
++            rank_start = len(RDPM4_temp)
+             RDPM4_updown=[]
+             if i == 0 :
+                 if any(s in customer_RM[i] for s in H3_ABF):
+@@ -305,6 +314,14 @@
+                 else:
+                     RDPM4_temp.append(_T('Core_02_2:2-2', 3))
+ 
++            new_ranks = RDPM4_temp[rank_start:]
++            hole_debug = all_values[i] if i < len(all_values) else '<missing>'
++            print(
++                f'[RDPM_4][H3] material index={i}, material={customer_RM[i]!r}, '
++                f'hole={hole_debug!r}, area={area_values[i]!r}, '
++                f'new result(s)={new_ranks!r}'
++            )
++
+         #最後一位
+         if (any(s in customer_RM[len(material_layers)-1] for s in H3_ABF)):
+             # 找出 customer_RM[i] 對應的 Material
+@@ -339,12 +356,15 @@
+         elif (not any(s in customer_RM[len(material_layers)-1] for s in H3_ABF)):
+             RDPM4_temp.append(_T('Core_02_2:2-2', 3))
+ 
++        print(f'[RDPM_4][H3] after final-layer handling, candidates={RDPM4_temp!r}')
++
+         def get_best_value(values):
+             priority = {'?':0,'R':1,'D':2,'P+':3,'P':4,'M':5}
+             best = min(values, key=lambda x: priority.get(x, 5))
+             return best
+ 
+         RDPM_4 = get_best_value(RDPM4_temp) if RDPM4_temp else ''
++    print(f'[RDPM_4] final result={RDPM_4!r}')
+     cursor.close()
+     conn.close()
+ 
