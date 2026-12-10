@@ -64,6 +64,10 @@ BEGIN TRY
     DELETE FROM [TPLM].[dbo].[FlowNodeConfig] WHERE node_id = N'Core_01:9-1';
     DELETE FROM [TPLM].[dbo].[FlowNodeConfig] WHERE node_id = N'Core_01:10-1';
 
+    UPDATE [TPLM].[dbo].[FlowNodeConfig]
+       SET parameter_remark = N''
+     WHERE node_id IN (N'Core_01:5-1', N'Core_01:6-1', N'Core_01:7-1');
+
     COMMIT TRANSACTION;
 END TRY
 BEGIN CATCH
