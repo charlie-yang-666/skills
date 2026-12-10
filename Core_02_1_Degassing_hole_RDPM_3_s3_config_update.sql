@@ -1,5 +1,7 @@
--- Reconcile an already-existing S3 node (branches 1-7) to the supplied FlowNodeConfig table.
--- This script does not insert rows and does not connect to or execute against any database here.
+-- Reconcile the existing S3 node (branches 1-7) to the supplied FlowNodeConfig rules.
+-- Missing Degassing hole data is handled by backend branch 3 (其它格式), not a new branch.
+-- This script updates existing rows only; it does not insert or delete FlowNodeConfig rows.
+-- Existing branch 1 is not deleted; its remark/TRUE value are left unchanged pending approval to remove/relabel it.
 
 DECLARE @S3Branches TABLE (
     branch_index INT PRIMARY KEY,
@@ -8,7 +10,6 @@ DECLARE @S3Branches TABLE (
 );
 
 INSERT INTO @S3Branches VALUES
-(1, N'無除氣孔資料', N'P+'),
 (2, N'N/A', N'P+'),
 (3, N'其它格式', N'P+'),
 (4, N'100<=面積<=200', N'M'),
@@ -48,8 +49,13 @@ BEGIN TRY
     JOIN @S3Branches AS source ON source.branch_index = target.branch_index
     WHERE target.node_id = N'Core_02_1:2-3';
 
-    IF @@ROWCOUNT <> 7
-        THROW 50043, 'Expected to update exactly seven S3 result branches.', 1;
+    IF @@ROWCOUNT <> 6
+        THROW 50043, 'Expected to update exactly six S3 branches (2-7).', 1;
+
+    UPDATE [TPLM].[dbo].[FlowNodeConfig]
+       SET memo = N'判斷Degassing hole'
+     WHERE node_id = N'Core_02_1:2-3'
+       AND branch_index = 1;
 
     UPDATE [TPLM].[dbo].[FlowNodeConfig]
        SET remark = N'S3'

@@ -316,8 +316,8 @@ def block_03_rdpm_grade(session_data=None):
                     degassingrank.append(_T('Core_02_1:2-3', 7))
                     continue
                 if not structure_value:
-                    # Branch 1: layerA exists but Degassing hole data is absent -> P+.
-                    degassingrank.append(_T('Core_02_1:2-3', 1))
+                    # Missing Degassing hole data is treated as other format -> branch 3 (P+).
+                    degassingrank.append(_T('Core_02_1:2-3', 3))
                     continue
                 if structure_value.upper() in ('N/A', 'N.A.', 'NA'):
                     degassingrank.append(_T('Core_02_1:2-3', 2))
