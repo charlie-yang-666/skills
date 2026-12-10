@@ -405,10 +405,10 @@ def block_03_rdpm_grade(session_data=None):
                 h3_ranks.append(_T('Core_02_1:2-4', 5))
             elif value_kind == 'missing':
                 # structure 為 N/A、NA 或空白 → D
-                h3_ranks.append(_T('Core_02_1:2-4', 3))
+                h3_ranks.append(_T('Core_02_1:2-4', 4))
             elif value_kind == 'other':
                 # 不是數字或「數字 x 數字」→ P+
-                h3_ranks.append(_T('Core_02_1:2-4', 4))
+                h3_ranks.append(_T('Core_02_1:2-4', 3))
             elif area < area_100:
                 # 圓孔面積或矩形寬 x 高小於 100 um 圓面積 → P+
                 h3_ranks.append(_T('Core_02_1:2-4', 2))
