@@ -72,13 +72,8 @@ BEGIN TRY
      WHERE node_id = N'Core_01:1-1' AND branch_index = 1;
 
     UPDATE [TPLM].[dbo].[FlowNodeConfig]
-       SET next_node_id = N'Core_01:5-1'
+       SET remark = N'H3/KF', next_node_id = N'Core_01:5-1'
      WHERE node_id = N'Core_01:1-1' AND branch_index = 2;
-
-    INSERT INTO [TPLM].[dbo].[FlowNodeConfig]
-        (node_id, branch_index, threshold_value, [operator], remark, [True], memo, parameter_remark, next_node_id)
-    VALUES
-        (N'Core_01:1-1', 3, NULL, NULL, N'KF', N'', N'判斷廠區', N'', N'Core_01:5-1');
 
     COMMIT TRANSACTION;
 END TRY
