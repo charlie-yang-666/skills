@@ -312,13 +312,13 @@ def block_03_rdpm_grade(session_data=None):
                 structure_value = _to_empty(_stru_map.get(layer_to_structure[layer_name]))
 
                 if not layer_value:
-                    degassingrank.append(_T('Core_02_1:2-3', 1))
+                    degassingrank.append(_T('Core_02_1:2-3', 7))
                     continue
                 if not structure_value:
-                    degassingrank.append(_T('Core_02_1:2-5', 3))
+                    degassingrank.append(_T('Core_02_1:2-3', 1))
                     continue
                 if structure_value.upper() in ('N/A', 'N.A.', 'NA'):
-                    degassingrank.append(_T('Core_02_1:2-5', 3))
+                    degassingrank.append(_T('Core_02_1:2-3', 2))
                     continue
 
                 area = None
@@ -343,13 +343,13 @@ def block_03_rdpm_grade(session_data=None):
                         pass
 
                 if area is None:
-                    degassingrank.append(_T('Core_02_1:2-5', 3))
+                    degassingrank.append(_T('Core_02_1:2-3', 3))
                 elif area > max_area:
-                    degassingrank.append(_T('Core_02_1:2-6', 1))
+                    degassingrank.append(_T('Core_02_1:2-3', 6))
                 elif area >= min_area:
-                    degassingrank.append(_T('Core_02_1:2-7', 1))
+                    degassingrank.append(_T('Core_02_1:2-3', 4))
                 else:
-                    degassingrank.append(_T('Core_02_1:2-7', 2))
+                    degassingrank.append(_T('Core_02_1:2-3', 5))
 
                 degassing_area = area if area is not None else 0
 
