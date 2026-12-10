@@ -1,20 +1,5 @@
--- Route the existing catch-all factory branch to S3 and seed S3 outputs.
--- This updates only Core_02_1:1-1 branch 3 and Core_02_1:2-3.
-
-DECLARE @S3Branches TABLE (
-    branch_index INT,
-    remark NVARCHAR(200),
-    true_value NVARCHAR(100)
-);
-
-INSERT INTO @S3Branches VALUES
-(1, N'無除氣孔資料', N'P+'),
-(2, N'N/A', N'P+'),
-(3, N'其它格式', N'P+'),
-(4, N'100<=面積<=200', N'M'),
-(5, N'面積<100', N'P+'),
-(6, N'面積>200', N'P+'),
-(7, N'layerA空白', N'M');
+-- Convert the former catch-all route into S3 and split the S3 decisions
+-- across narrower, linked FlowNodeConfig nodes for a more readable tree.
 
 SET XACT_ABORT ON;
 
@@ -28,48 +13,65 @@ BEGIN TRY
           AND remark IN (N'其它', N'S3')
           AND next_node_id = N'Core_02_1:2-3'
     )
-        THROW 50041, 'Expected the current other/S3 route to Core_02_1:2-3 was not found.', 1;
+        THROW 50041, 'Expected the other/S3 factory route to Core_02_1:2-3 was not found.', 1;
 
-    IF (
-        SELECT COUNT(*) FROM [TPLM].[dbo].[FlowNodeConfig]
-        WHERE node_id = N'Core_02_1:2-3' AND branch_index IN (1, 2, 3, 4, 5)
-    ) <> 5
-        THROW 50042, 'Expected all five existing Core_02_1:2-3 branches.', 1;
+    IF NOT EXISTS (
+        SELECT 1 FROM [TPLM].[dbo].[FlowNodeConfig]
+        WHERE node_id = N'Core_02_1:2-3' AND branch_index = 1
+    ) OR NOT EXISTS (
+        SELECT 1 FROM [TPLM].[dbo].[FlowNodeConfig]
+        WHERE node_id = N'Core_02_1:2-3' AND branch_index = 2
+    )
+        THROW 50042, 'Expected the first two existing Core_02_1:2-3 branches.', 1;
 
     IF EXISTS (
         SELECT 1 FROM [TPLM].[dbo].[FlowNodeConfig]
-        WHERE node_id = N'Core_02_1:2-3' AND branch_index IN (6, 7)
+        WHERE node_id IN (N'Core_02_1:2-5', N'Core_02_1:2-6', N'Core_02_1:2-7')
     )
-        THROW 50043, 'Core_02_1:2-3 branch 6 or 7 already exists. Review before applying this script.', 1;
+        THROW 50043, 'One or more proposed S3 decision nodes already exist. Review before applying this script.', 1;
 
-    UPDATE target
-       SET [True] = source.true_value,
-           remark = source.remark,
-           memo = N'判斷S3除氣孔',
+    UPDATE [TPLM].[dbo].[FlowNodeConfig]
+       SET remark = N'S3',
+           threshold_value = ISNULL(threshold_value, N''),
+           [operator] = ISNULL([operator], N''),
+           next_node_id = ISNULL(next_node_id, N''),
+           parameter_remark = N''
+     WHERE node_id = N'Core_02_1:1-1'
+       AND branch_index = 3;
+
+    UPDATE [TPLM].[dbo].[FlowNodeConfig]
+       SET threshold_value = N'',
+           [operator] = N'',
+           remark = N'layerA空白',
+           [True] = N'M',
+           memo = N'S3：判斷layerA是否空白',
            parameter_remark = N'',
-           threshold_value = ISNULL(target.threshold_value, N''),
-           [operator] = ISNULL(target.[operator], N''),
-           next_node_id = ISNULL(target.next_node_id, N'')
-    FROM [TPLM].[dbo].[FlowNodeConfig] AS target
-    JOIN @S3Branches AS source ON source.branch_index = target.branch_index
-    WHERE target.node_id = N'Core_02_1:2-3'
-      AND target.branch_index IN (1, 2, 3, 4, 5);
+           next_node_id = N''
+     WHERE node_id = N'Core_02_1:2-3' AND branch_index = 1;
 
-    IF @@ROWCOUNT <> 5
-        THROW 50044, 'Expected to update exactly five existing S3 result branches.', 1;
+    UPDATE [TPLM].[dbo].[FlowNodeConfig]
+       SET threshold_value = N'',
+           [operator] = N'',
+           remark = N'layerA有文字',
+           [True] = N'',
+           memo = N'S3：判斷layerA是否空白',
+           parameter_remark = N'',
+           next_node_id = N'Core_02_1:2-5'
+     WHERE node_id = N'Core_02_1:2-3' AND branch_index = 2;
+
+    DELETE FROM [TPLM].[dbo].[FlowNodeConfig]
+     WHERE node_id = N'Core_02_1:2-3' AND branch_index NOT IN (1, 2);
 
     INSERT INTO [TPLM].[dbo].[FlowNodeConfig]
         (node_id, branch_index, threshold_value, [operator], remark, [True], memo, parameter_remark, next_node_id)
-    SELECT N'Core_02_1:2-3', source.branch_index, N'', N'', source.remark,
-           source.true_value, N'判斷S3除氣孔', N'', N''
-    FROM @S3Branches AS source
-    WHERE source.branch_index IN (6, 7);
-
-    UPDATE [TPLM].[dbo].[FlowNodeConfig]
-       SET remark = N'S3'
-     WHERE node_id = N'Core_02_1:1-1'
-       AND branch_index = 3
-       AND remark = N'其它';
+    VALUES
+        (N'Core_02_1:2-5', 1, N'', N'', N'數字（圓孔）', N'', N'S3：判斷structure格式', N'', N'Core_02_1:2-6'),
+        (N'Core_02_1:2-5', 2, N'', N'', N'數字x數字（矩形）', N'', N'S3：判斷structure格式', N'', N'Core_02_1:2-6'),
+        (N'Core_02_1:2-5', 3, N'', N'', N'其它格式', N'P+', N'S3：判斷structure格式', N'', N''),
+        (N'Core_02_1:2-6', 1, N'', N'', N'面積>200', N'P+', N'S3：判斷面積是否大於200', N'', N''),
+        (N'Core_02_1:2-6', 2, N'', N'', N'面積<=200', N'', N'S3：判斷面積是否大於200', N'', N'Core_02_1:2-7'),
+        (N'Core_02_1:2-7', 1, N'', N'', N'面積>=100', N'M', N'S3：判斷面積是否大於等於100', N'', N''),
+        (N'Core_02_1:2-7', 2, N'', N'', N'面積<100', N'P+', N'S3：判斷面積是否大於等於100', N'', N'');
 
     COMMIT TRANSACTION;
 END TRY
