@@ -2,6 +2,29 @@ import pyodbc
 import re
 import math
 
+
+def _build_layer_structure_fields(layer_count):
+    """Return the ordered structure-field list for an even layer count from 2 to 50."""
+    if layer_count < 2 or layer_count > 50 or layer_count % 2 != 0:
+        raise ValueError('layer_count must be an even number from 2 to 50')
+
+    fields = []
+    for pair_index in range(min(layer_count, 36) // 2):
+        fields.extend((
+            f'structure_{161 + pair_index}',
+            f'structure_{179 + pair_index}',
+        ))
+    for pair_index in range(max(0, layer_count - 36) // 2):
+        fields.extend((
+            f'structure_{197 + pair_index}',
+            f'structure_{204 + pair_index}',
+        ))
+
+    if len(fields) != layer_count or len(set(fields)) != layer_count:
+        raise AssertionError(f'Invalid structure mapping for {layer_count}L')
+    return fields
+
+
 def block_04_rdpm_grade(session_data=None):
     #02-2. Degassing hole - 大銅面 (Sirith) RDPM_4
 
@@ -15,6 +38,25 @@ def block_04_rdpm_grade(session_data=None):
     name = session_data
 
     partnum_list = ['S2', 'S2A', 'S3', 'YM', 'KF']
+
+    # 查詢 layer，依 layer 數量選取 structure_161~structure_210
+    cursor.execute("""
+        SELECT itemwhat FROM [TPLM].[dbo].[control_page_history]
+        WHERE web_parameter='layer' AND username = ?
+    """, name)
+    layer_row = cursor.fetchone()
+    layer_value = str(layer_row.itemwhat).strip().upper() if layer_row and layer_row.itemwhat is not None else ''
+    layer_match = re.fullmatch(r'(\d+)L', layer_value)
+    if not layer_match:
+        raise ValueError(f"RDPM_4: invalid or missing layer value: {layer_value!r}; expected values such as '16L'.")
+
+    layer_count = int(layer_match.group(1))
+    try:
+        layer_structure_fields = _build_layer_structure_fields(layer_count)
+    except ValueError as exc:
+        raise ValueError(f"RDPM_4: unsupported layer value {layer_value!r}; expected an even value from 2L to 50L.") from exc
+
+    print(f'[RDPM_4] layer={layer_value}; selected structures={layer_structure_fields!r}')
 
     # 查詢 partnum
     cursor.execute("""
@@ -53,13 +95,11 @@ def block_04_rdpm_grade(session_data=None):
     RDPM_4=''
     RDPM4_temp=[]
     if factory in partnum_list:
-        top_layers = [f'structure_{i}' for i in range(203, 196, -1)] + [f'structure_{i}' for i in range(178, 160, -1)]
-        bot_layers = [f'structure_{i}' for i in range(179, 197)] + [f'structure_{i}' for i in range(204, 211)]
-        structure_layers = top_layers + bot_layers
+        structure_layers = layer_structure_fields
 
         # ============================================================
-        # 批次查詢：structure_layers 全部 50 個欄位一次查完，
-        # 取代原本迴圈裡逐一查詢
+        # 批次查詢：只查詢 layer 對照指定的 structure 欄位，
+        # 取代原本固定讀取 50 個欄位。
         # ============================================================
         _stru_placeholders = ','.join('?' for _ in structure_layers)
         cursor.execute(f"""
@@ -128,13 +168,15 @@ def block_04_rdpm_grade(session_data=None):
         stru_4 = [f'structure_{i}' for i in range(140, 147)]
         top_layers = [f'structure_{i}' for i in range(203, 196, -1)] + [f'structure_{i}' for i in range(178, 160, -1)]
         bot_layers = [f'structure_{i}' for i in range(179, 197)] + [f'structure_{i}' for i in range(204, 211)]
+        area_field_order = top_layers + bot_layers
+        selected_positions = [area_field_order.index(field) for field in layer_structure_fields]
+        hole_field_order = stru_2 + stru_1 + stru_3 + stru_4
+        selected_hole_fields = [hole_field_order[i] for i in selected_positions]
 
         # ============================================================
-        # 批次查詢 1：degassing 用的 stru_1~4 跟 area 用的
-        # top_layers+bot_layers，structure 編號完全沒有重疊，
-        # 合併成一次查完 Structurestorevalue（共 100 個欄位）
+        # 批次查詢：只讀取 layer 對照需要的大銅面欄位，以及相同位置的除氣孔欄位。
         # ============================================================
-        _all_stru_fields = list(dict.fromkeys(stru_2 + stru_1 + stru_3 + stru_4 + top_layers + bot_layers))
+        _all_stru_fields = list(dict.fromkeys(selected_hole_fields + layer_structure_fields))
         _stru_placeholders = ','.join('?' for _ in _all_stru_fields)
         cursor.execute(f"""
             SELECT variablename, variablevalue FROM [TPLM].[dbo].[Structurestorevalue]
@@ -149,24 +191,19 @@ def block_04_rdpm_grade(session_data=None):
                 values.append(v if v else '')
             return values
 
-        all_values = (
-            get_stru_values_list(stru_2) +
-            get_stru_values_list(stru_1) +
-            get_stru_values_list(stru_3) +
-            get_stru_values_list(stru_4)
-        )
-        print(f"all_values: {(all_values)}")
-        all_values = [v for v in all_values if v != '']
-        print(f'[RDPM_4][H3] degassing fields: requested={len(stru_1 + stru_2 + stru_3 + stru_4)}, nonblank={len(all_values)}')
+        all_values = get_stru_values_list(selected_hole_fields)
+        print(f"[RDPM_4][H3] selected Degassing hole values: {all_values!r}")
+        print(f'[RDPM_4][H3] degassing fields: selected={len(all_values)}, nonblank={sum(bool(str(v).strip()) for v in all_values)}')
         # 2. 大銅面面積(mm2) Area - Top/Bot Layer
-        area_values = get_stru_values_list(top_layers + bot_layers)
-        print(f'[RDPM_4][H3] area fields: requested={len(top_layers + bot_layers)}, found={sum(bool(str(v).strip()) for v in area_values if v is not None)}')
+        area_values = get_stru_values_list(layer_structure_fields)
+        values = area_values  # 回傳只包含 layer 對照選中的面積欄位
+        print(f'[RDPM_4][H3] area fields: selected={len(area_values)}, found={sum(bool(str(v).strip()) for v in area_values)}')
         area_100 = math.pi * (100 / 2) ** 2
 
         # ============================================================
         # 批次查詢 2：material_layers（40 個欄位）一次查完 t_tt_Cell_Data
         # ============================================================
-        material_layers = [
+        all_material_layers = [
             'psfifty_1','psfifty_25','psfifty_49','psfifty_73','psfifty_97','psfifty_121','psfifty_145','psfifty_169',
             'F16_17F_Dielectrical_material385_5563','F15_16F_Dielectrical_material387_5587','F14_15F_Dielectrical_material389_5619',
             'F13_14F_Dielectrical_material391_5643','F12_13F_Dielectrical_material393_5667','F11_12F_Dielectrical_material395_5691',
@@ -181,6 +218,8 @@ def block_04_rdpm_grade(session_data=None):
             'F14_15B_Dielectrical_material445_7017','F15_16B_Dielectrical_material447_7041','F16_17B_Dielectrical_material449_7065',
             'psfifty_205','psfifty_229','psfifty_253','psfifty_277','psfifty_301','psfifty_325','psfifty_349','psfifty_373'
         ]
+        # 最後一個結構值沿用既有「最後一位」處理，材料清單維持比結構欄位少一筆。
+        material_layers = [all_material_layers[i] for i in selected_positions[:-1]]
         _cell_placeholders = ','.join('?' for _ in material_layers)
         cursor.execute(f"""
             SELECT web_parameter, Value FROM [TPLM].[dbo].[t_tt_Cell_Data]
