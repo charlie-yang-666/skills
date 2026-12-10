@@ -1,7 +1,7 @@
--- Reconcile the existing S3 node (branches 1-7) to the supplied FlowNodeConfig rules.
+-- Reconcile the existing S3 node to the supplied FlowNodeConfig rules.
 -- Missing Degassing hole data is handled by backend branch 3 (其它格式), not a new branch.
--- This script updates existing rows only; it does not insert or delete FlowNodeConfig rows.
--- Existing branch 1 is not deleted; its remark/TRUE value are left unchanged pending approval to remove/relabel it.
+-- Updates existing branches 2-7 and removes the obsolete branch 1 (無除氣孔資料).
+-- This script does not connect to or execute against any database here.
 
 DECLARE @S3Branches TABLE (
     branch_index INT PRIMARY KEY,
@@ -33,9 +33,25 @@ BEGIN TRY
 
     IF (
         SELECT COUNT(*) FROM [TPLM].[dbo].[FlowNodeConfig]
-        WHERE node_id = N'Core_02_1:2-3' AND branch_index BETWEEN 1 AND 7
-    ) <> 7
-        THROW 50042, 'Expected all seven Core_02_1:2-3 branches to already exist; no rows were changed.', 1;
+        WHERE node_id = N'Core_02_1:2-3' AND branch_index BETWEEN 2 AND 7
+    ) <> 6
+        THROW 50042, 'Expected all six Core_02_1:2-3 branches (2-7) to exist; no rows were changed.', 1;
+
+    IF (
+        SELECT COUNT(*) FROM [TPLM].[dbo].[FlowNodeConfig]
+        WHERE node_id = N'Core_02_1:2-3' AND branch_index = 1
+    ) > 1
+        THROW 50043, 'More than one S3 branch 1 exists; review before deleting.', 1;
+
+    IF EXISTS (
+        SELECT 1 FROM [TPLM].[dbo].[FlowNodeConfig]
+        WHERE node_id = N'Core_02_1:2-3'
+          AND branch_index = 1
+          AND (ISNULL(remark, N'') <> N'無除氣孔資料'
+               OR ISNULL([True], N'') <> N'P+'
+               OR ISNULL(next_node_id, N'') <> N'')
+    )
+        THROW 50044, 'S3 branch 1 does not match the expected obsolete no-data row; review before deleting.', 1;
 
     UPDATE target
        SET [True] = source.true_value,
@@ -50,12 +66,14 @@ BEGIN TRY
     WHERE target.node_id = N'Core_02_1:2-3';
 
     IF @@ROWCOUNT <> 6
-        THROW 50043, 'Expected to update exactly six S3 branches (2-7).', 1;
+        THROW 50045, 'Expected to update exactly six S3 branches (2-7).', 1;
 
-    UPDATE [TPLM].[dbo].[FlowNodeConfig]
-       SET memo = N'判斷Degassing hole'
-     WHERE node_id = N'Core_02_1:2-3'
-       AND branch_index = 1;
+    DELETE FROM [TPLM].[dbo].[FlowNodeConfig]
+    WHERE node_id = N'Core_02_1:2-3'
+      AND branch_index = 1
+      AND remark = N'無除氣孔資料'
+      AND [True] = N'P+'
+      AND ISNULL(next_node_id, N'') = N'';
 
     UPDATE [TPLM].[dbo].[FlowNodeConfig]
        SET remark = N'S3'
