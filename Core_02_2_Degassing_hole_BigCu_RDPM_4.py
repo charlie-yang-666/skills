@@ -251,7 +251,8 @@ def block_04_rdpm_grade(session_data=None):
             raise RuntimeError('No ABF type branches found at Core_02_2:5-1; apply the FlowNodeConfig SQL update first.')
         known_materials = set(material_nodes)
         cursor.execute("""
-            SELECT node_id, branch_index, memo AS node_label, remark AS area_band, [True] AS true_value
+            SELECT node_id, branch_index, memo AS node_label, remark AS area_band,
+                   [True] AS true_value, next_node_id
             FROM [TPLM].[dbo].[FlowNodeConfig]
             WHERE node_id LIKE ?
             ORDER BY node_id, branch_index
@@ -259,6 +260,7 @@ def block_04_rdpm_grade(session_data=None):
         area_rule_rows = cursor.fetchall()
         rules_by_material = {}
         na_branch_by_material = {}
+        na_node_by_material = {}
         other_branch_by_material = {}
         material_by_node = {node_id: material for material, node_id in material_nodes.items()}
         for rule_row in area_rule_rows:
@@ -269,6 +271,7 @@ def block_04_rdpm_grade(session_data=None):
                 raise ValueError(f"Unknown fourth-level FlowNodeConfig node {node_id!r}.")
             if area_band == 'N/A or N.A.':
                 na_branch_by_material[material] = rule_row.branch_index
+                na_node_by_material[material] = str(rule_row.next_node_id or '').strip()
                 continue
             if area_band == '其他':
                 other_branch_by_material[material] = rule_row.branch_index
@@ -291,7 +294,11 @@ def block_04_rdpm_grade(session_data=None):
         missing_nodes = known_materials - set(rules_by_material)
         if missing_nodes:
             raise RuntimeError(f'Missing fourth-level area rules for ABF types: {sorted(missing_nodes)}.')
-        missing_special = (known_materials - set(na_branch_by_material)) | (known_materials - set(other_branch_by_material))
+        missing_special = (
+            (known_materials - set(na_branch_by_material))
+            | {material for material, node in na_node_by_material.items() if not node}
+            | (known_materials - set(other_branch_by_material))
+        )
         if missing_special:
             raise RuntimeError(f'Missing N/A or other-area branches for ABF types: {sorted(missing_special)}.')
         for material, rules in rules_by_material.items():
@@ -337,7 +344,7 @@ def block_04_rdpm_grade(session_data=None):
                 return grade
             if area_kind == 'na':
                 branch = 1 if _is_na(hole_value) else 2
-                return _T('Core_02_2:7-1', branch)
+                return _T(na_node_by_material[material], branch)
             return _T(material_nodes[material], other_branch_by_material[material])
 
         for i in range(len(material_layers)):

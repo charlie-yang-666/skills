@@ -148,15 +148,23 @@ FROM Materials AS material
 JOIN AreaCounts AS areas
   ON areas.node_id = CONCAT(N'Core_02_2:6-', material.material_order)
 CROSS APPLY (VALUES
-    (1, N'N/A or N.A.', N'', N'Core_02_2:7-1'),
+    (1, N'N/A or N.A.', N'', CONCAT(N'Core_02_2:7-', material.material_order)),
     (2, N'其他', N'?', N'')
 ) AS special(branch_offset, remark, true_value, next_node_id);
 
+;WITH Materials AS (
+    SELECT material.material_order
+    FROM (VALUES (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS material(material_order)
+)
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
-VALUES
-    (N'Core_02_2:7-1', 1, N'', N'', N'N/A or N.A.', N'M', N'判斷Structure層別', N'', N''),
-    (N'Core_02_2:7-1', 2, N'', N'', N'不為N/A且不為N.A.', N'P+', N'判斷Structure層別', N'', N'');
+SELECT CONCAT(N'Core_02_2:7-', material_order), hole.branch_index,
+       N'', N'', hole.remark, hole.true_value, N'判斷Structure層別', N'', N''
+FROM Materials
+CROSS APPLY (VALUES
+    (1, N'N/A or N.A.', N'M'),
+    (2, N'不為N/A且不為N.A.', N'P+')
+) AS hole(branch_index, remark, true_value);
 
 SET XACT_ABORT ON;
 
