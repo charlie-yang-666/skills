@@ -1,12 +1,15 @@
--- FlowNodeConfig seed/update for Core_02_2 RDPM_4.
--- Updates or inserts the route and grading rows supplied by the user.
--- This is a draft only; it has not been executed against a database.
--- Extra branch rows outside the supplied list are intentionally not deleted.
+-- FlowNodeConfig update for Core_02_2 RDPM_4.
+-- The six-row matrix below is the maintainable source for ABF material/area grades.
+-- It expands into one FlowNodeConfig row per material x area band (branches 4-57).
+-- threshold_value format: low|upper; '*' means an open bound; lower bound is inclusive,
+-- upper bound is exclusive.
+-- Obsolete matrix branch rows are removed during the update; base branches 1-3 are retained.
+-- Draft only: this script has not been executed against a database.
 
 DECLARE @Desired TABLE (
     node_id NVARCHAR(50) NOT NULL,
     branch_index INT NOT NULL,
-    threshold_value NVARCHAR(200) NOT NULL,
+    threshold_value NVARCHAR(100) NOT NULL,
     [operator] NVARCHAR(50) NOT NULL,
     remark NVARCHAR(200) NOT NULL,
     true_value NVARCHAR(100) NOT NULL,
@@ -16,6 +19,32 @@ DECLARE @Desired TABLE (
     PRIMARY KEY (node_id, branch_index)
 );
 
+DECLARE @AreaMatrix TABLE (
+    band_order INT NOT NULL PRIMARY KEY,
+    band_label NVARCHAR(30) NOT NULL,
+    low_bound NVARCHAR(10) NOT NULL,
+    upper_bound NVARCHAR(10) NOT NULL,
+    GX3 NVARCHAR(10) NOT NULL,
+    GX13R NVARCHAR(10) NOT NULL,
+    GZ41 NVARCHAR(10) NOT NULL,
+    NX04H NVARCHAR(10) NOT NULL,
+    GL102 NVARCHAR(10) NOT NULL,
+    GL107 NVARCHAR(10) NOT NULL,
+    GL114 NVARCHAR(10) NOT NULL,
+    GXT31 NVARCHAR(10) NOT NULL,
+    GX92 NVARCHAR(10) NOT NULL
+);
+
+-- Matrix values are arranged like the supplied image: one row per area band.
+INSERT INTO @AreaMatrix VALUES
+(1, N'0~<30',  N'*',   N'30',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M'),
+(2, N'30~<60', N'30',  N'60',  N'P+', N'P+', N'P+', N'P+', N'M',  N'M',  N'M',  N'M',  N'M'),
+(3, N'60~<70', N'60',  N'70',  N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M',  N'M'),
+(4, N'70~<90', N'70',  N'90',  N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M'),
+(5, N'90~<100',N'90',  N'100', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+'),
+(6, N'>=100',   N'100', N'*',   N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+');
+
+-- Factory routes and the fixed exceptional cases.
 INSERT INTO @Desired VALUES
 (N'Core_02_2:1-1', 1, N'', N'', N'S2/S2A/S3/YM/KF', N'', N'判斷廠區', N'', N'Core_02_2:2-1'),
 (N'Core_02_2:1-1', 2, N'', N'', N'H3', N'', N'判斷廠區', N'', N'Core_02_2:2-2'),
@@ -26,6 +55,34 @@ INSERT INTO @Desired VALUES
 (N'Core_02_2:2-2', 1, N'', N'', N'大銅面面積為0且除氣孔空白', N'M', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-2', 2, N'', N'', N'大銅面面積為0且除氣孔有值', N'P+', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-2', 3, N'', N'', N'非ABF材料', N'P+', N'判斷大銅面面積', N'', N'');
+
+;WITH MatrixCells AS (
+    SELECT matrix.band_order, matrix.band_label, matrix.low_bound, matrix.upper_bound,
+           cell.material_order, cell.material_name, cell.grade
+    FROM @AreaMatrix AS matrix
+    CROSS APPLY (VALUES
+        (1, N'GX3',   matrix.GX3),
+        (2, N'GX13R', matrix.GX13R),
+        (3, N'GZ41',  matrix.GZ41),
+        (4, N'NX04H', matrix.NX04H),
+        (5, N'GL102', matrix.GL102),
+        (6, N'GL107', matrix.GL107),
+        (7, N'GL114', matrix.GL114),
+        (8, N'GXT31', matrix.GXT31),
+        (9, N'GX92',  matrix.GX92)
+    ) AS cell(material_order, material_name, grade)
+),
+NumberedRules AS (
+    SELECT 3 + ROW_NUMBER() OVER (ORDER BY band_order, material_order) AS branch_index,
+           band_label, low_bound, upper_bound, material_name, grade
+    FROM MatrixCells
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT N'Core_02_2:2-2', branch_index,
+       CONCAT(low_bound, N'|', upper_bound), N'RANGE', band_label, grade,
+       N'判斷ABF材料/大銅面積', material_name, N''
+FROM NumberedRules;
 
 SET XACT_ABORT ON;
 
@@ -67,6 +124,17 @@ BEGIN TRY
         WHERE target.node_id = desired.node_id
           AND target.branch_index = desired.branch_index
     );
+
+    -- Branches 4+ belong to the editable area matrix; remove stale rows no longer in the matrix.
+    DELETE target
+    FROM [TPLM].[dbo].[FlowNodeConfig] AS target
+    WHERE target.node_id = N'Core_02_2:2-2'
+      AND target.branch_index >= 4
+      AND NOT EXISTS (
+          SELECT 1 FROM @Desired AS desired
+          WHERE desired.node_id = target.node_id
+            AND desired.branch_index = target.branch_index
+      );
 
     COMMIT TRANSACTION;
 END TRY

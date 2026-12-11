@@ -25,28 +25,15 @@ def _build_layer_structure_fields(layer_count):
     return fields
 
 
-_BIGCU_AREA_RULES = {
-    'GX3': [(None, 30, 'M'), (30, 60, 'P+'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GX13R': [(None, 30, 'M'), (30, 60, 'P+'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GZ41': [(60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'NX04H': [(None, 30, 'M'), (30, 60, 'P+'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GL102': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GL107': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GL114': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GXT31': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'M'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
-    'GX92': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'M'), (70, 90, 'M'), (90, 100, 'P+'), (100, None, 'P+')],
-}
-
-
-def _find_bigcu_material(customer_rm):
-    """Return the known BigCu material contained in the customer material value."""
+def _find_bigcu_material(customer_rm, known_materials):
+    """Return the SQL-configured BigCu material contained in the customer value."""
     material_text = str(customer_rm or '').upper()
-    return next((m for m in sorted(_BIGCU_AREA_RULES, key=len, reverse=True) if m in material_text), None)
+    return next((m for m in sorted(known_materials, key=len, reverse=True) if m in material_text), None)
 
 
-def _lookup_bigcu_grade(material, area):
-    """Look up the legacy material/area grade without querying BigCu_tableuse."""
-    for low, up, grade in _BIGCU_AREA_RULES.get(material, ()):
+def _lookup_bigcu_grade(material, area, rules_by_material):
+    """Find the area-band grade loaded from FlowNodeConfig."""
+    for low, up, grade in rules_by_material.get(material, ()):
         if (low is None or area >= low) and (up is None or area < up):
             return grade
     return None
@@ -261,8 +248,36 @@ def block_04_rdpm_grade(session_data=None):
             v = _cell_map.get(layename)
             customer_RM.append(v if v else '')
 
-        # ABF 材料名稱及面積級距使用程式內規則，不再查詢 BigCu_tableuse。
-        print(f'[RDPM_4][H3] embedded BigCu rules: materials={len(_BIGCU_AREA_RULES)}')
+        # 由 FlowNodeConfig 的 branch 4+ 讀取材料 × 面積區間矩陣。
+        cursor.execute("""
+            SELECT branch_index, threshold_value, [operator] AS range_operator,
+                   remark AS area_band, [True] AS true_value,
+                   parameter_remark AS material
+            FROM [TPLM].[dbo].[FlowNodeConfig]
+            WHERE node_id = ? AND branch_index >= 4
+            ORDER BY branch_index
+        """, 'Core_02_2:2-2')
+        area_rule_rows = cursor.fetchall()
+        rules_by_material = {}
+        for rule_row in area_rule_rows:
+            material = str(rule_row.material or '').strip().upper()
+            bounds = str(rule_row.threshold_value or '').strip().split('|')
+            if not material or len(bounds) != 2 or str(rule_row.range_operator or '').strip().upper() != 'RANGE':
+                raise ValueError(f"Invalid FlowNodeConfig area rule at branch {rule_row.branch_index}.")
+            try:
+                low = None if bounds[0].strip() == '*' else float(bounds[0])
+                up = None if bounds[1].strip() == '*' else float(bounds[1])
+            except ValueError as exc:
+                raise ValueError(f"Invalid FlowNodeConfig bounds at branch {rule_row.branch_index}.") from exc
+            if low is not None and up is not None and low >= up:
+                raise ValueError(f"Invalid FlowNodeConfig range at branch {rule_row.branch_index}: low must be less than upper.")
+            grade = _T('Core_02_2:2-2', rule_row.branch_index)
+            rules_by_material.setdefault(material, []).append((low, up, grade))
+
+        if not rules_by_material:
+            raise RuntimeError('No Core_02_2:2-2 material-area rules found; apply the FlowNodeConfig SQL update first.')
+        known_materials = set(rules_by_material)
+        print(f'[RDPM_4][H3] FlowNodeConfig area rules: rows={len(area_rule_rows)}, materials={len(known_materials)}')
 
         def _is_missing(value):
             return value is None or str(value).strip().upper() in ('', 'N/A', 'N.A.', 'NA', 'NONE', 'NULL')
@@ -274,7 +289,7 @@ def block_04_rdpm_grade(session_data=None):
                 return 0
 
         def _h3_rank(material_value, area_value, hole_value):
-            material = _find_bigcu_material(material_value)
+            material = _find_bigcu_material(material_value, known_materials)
             if material is None:
                 return _T('Core_02_2:2-2', 3)
 
@@ -283,9 +298,9 @@ def block_04_rdpm_grade(session_data=None):
                 branch = 1 if _is_missing(hole_value) else 2
                 return _T('Core_02_2:2-2', branch)
 
-            grade = _lookup_bigcu_grade(material, area)
+            grade = _lookup_bigcu_grade(material, area, rules_by_material)
             if grade is None:
-                print(f'[RDPM_4][H3] no embedded area range: material={material!r}, area={area!r}')
+                print(f'[RDPM_4][H3] no FlowNodeConfig area range: material={material!r}, area={area!r}')
             return grade
 
         def _best_rank(ranks):
@@ -293,12 +308,12 @@ def block_04_rdpm_grade(session_data=None):
             return min(ranks, key=lambda value: priority.get(value, 5))
 
         for i in range(len(material_layers)):
-            current_material = _find_bigcu_material(customer_RM[i])
+            current_material = _find_bigcu_material(customer_RM[i], known_materials)
 
             if i == 0:
                 rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
             else:
-                previous_material = _find_bigcu_material(customer_RM[i - 1])
+                previous_material = _find_bigcu_material(customer_RM[i - 1], known_materials)
                 if current_material and previous_material:
                     area = _parse_area(area_values[i])
                     if area == 0:
@@ -306,13 +321,13 @@ def block_04_rdpm_grade(session_data=None):
                     else:
                         applicable = [
                             grade for grade in (
-                                _lookup_bigcu_grade(current_material, area),
-                                _lookup_bigcu_grade(previous_material, area),
+                                _lookup_bigcu_grade(current_material, area, rules_by_material),
+                                _lookup_bigcu_grade(previous_material, area, rules_by_material),
                             ) if grade is not None
                         ]
                         rank = _best_rank(applicable) if applicable else None
                         if rank is None:
-                            print(f'[RDPM_4][H3] no embedded area range for current/previous materials at area={area!r}')
+                            print(f'[RDPM_4][H3] no FlowNodeConfig area range for current/previous materials at area={area!r}')
                 else:
                     rank = _T('Core_02_2:2-2', 3)
 
