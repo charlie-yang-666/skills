@@ -37,3 +37,14 @@
 `structure_161` 等數字代表完整欄位名稱，例如 `161` = `structure_161`。按此規則，50L 的對照順序是 `(161,179)` 至 `(178,196)`，再接 `(197,204)` 至 `(203,210)`；欄位集合涵蓋 `structure_161` 至 `structure_210`。
 
 此版本已依你補充的 38L、40L、42L 範例修正；layer 數量仍假設是偶數 L（2L、4L……50L）。
+
+## `layerA1`–`layerA50` → `Structurestorevalue` 欄位對照
+
+H3 的材料值也存於 `[Structurestorevalue]`，依提供的四張對照圖配對：
+
+- `layerA1`–`layerA18` → `structure_161`–`structure_178`
+- `layerA19`–`layerA25` → `structure_197`–`structure_203`
+- `layerA26`–`layerA43` → `structure_179`–`structure_196`
+- `layerA44`–`layerA50` → `structure_204`–`structure_210`
+
+RDPM_4 H3 依 layer 數選出大銅面 `structure_*` 欄位，再用此對照查取同位置的 `layerA*` 材料值；兩者都從 `[Structurestorevalue]` 讀取。

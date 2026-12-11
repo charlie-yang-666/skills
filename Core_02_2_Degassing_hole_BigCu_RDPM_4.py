@@ -3,6 +3,18 @@ import re
 import math
 
 
+_LAYER_A_STRUCTURE_SEQUENCE = (
+    tuple(range(161, 179))
+    + tuple(range(197, 204))
+    + tuple(range(179, 197))
+    + tuple(range(204, 211))
+)
+_LAYER_A_BY_STRUCTURE = {
+    f'structure_{structure_number}': f'layerA{layer_index}'
+    for layer_index, structure_number in enumerate(_LAYER_A_STRUCTURE_SEQUENCE, start=1)
+}
+
+
 def _build_layer_structure_fields(layer_count):
     """Return the ordered structure-field list for an even layer count from 2 to 50."""
     if layer_count < 2 or layer_count > 50 or layer_count % 2 != 0:
@@ -191,7 +203,8 @@ def block_04_rdpm_grade(session_data=None):
         # ============================================================
         # 批次查詢：只讀取 layer 對照需要的大銅面欄位，以及相同位置的除氣孔欄位。
         # ============================================================
-        _all_stru_fields = list(dict.fromkeys(selected_hole_fields + layer_structure_fields))
+        material_layers = [_LAYER_A_BY_STRUCTURE[field] for field in layer_structure_fields]
+        _all_stru_fields = list(dict.fromkeys(selected_hole_fields + layer_structure_fields + material_layers))
         _stru_placeholders = ','.join('?' for _ in _all_stru_fields)
         cursor.execute(f"""
             SELECT variablename, variablevalue FROM [TPLM].[dbo].[Structurestorevalue]
@@ -215,38 +228,10 @@ def block_04_rdpm_grade(session_data=None):
         print(f'[RDPM_4][H3] area fields: selected={len(area_values)}, found={sum(bool(str(v).strip()) for v in area_values)}')
         area_100 = math.pi * (100 / 2) ** 2
 
-        # ============================================================
-        # 批次查詢 2：material_layers（40 個欄位）一次查完 t_tt_Cell_Data
-        # ============================================================
-        all_material_layers = [
-            'psfifty_1','psfifty_25','psfifty_49','psfifty_73','psfifty_97','psfifty_121','psfifty_145','psfifty_169',
-            'F16_17F_Dielectrical_material385_5563','F15_16F_Dielectrical_material387_5587','F14_15F_Dielectrical_material389_5619',
-            'F13_14F_Dielectrical_material391_5643','F12_13F_Dielectrical_material393_5667','F11_12F_Dielectrical_material395_5691',
-            'F10_11F_Dielectrical_material397_5715','F9_10F_Dielectrical_material399_5739','F8_9F_Dielectrical_material401_5763',
-            'F7_8F_Dielectrical_material403_5787','F6_7F_Dielectrical_material405_5811','F5_6F_Dielectrical_material407_5835',
-            'F4_5F_Dielectrical_material409_5859','F3_4F_Dielectrical_material411_5883','F2_3F_Dielectrical_material413_5907',
-            'F1_2F_Dielectrical_material415_5931','Core_material_and_thickness417_5957','F1_2B_Dielectrical_material419_5983',
-            'F2_3B_Dielectrical_material421_6729','F3_4B_Dielectrical_material423_6753','F4_5B_Dielectrical_material425_6777',
-            'F5_6B_Dielectrical_material427_6801','F6_7B_Dielectrical_material429_6825','F7_8B_Dielectrical_material431_6849',
-            'F8_9B_Dielectrical_material433_6873','F9_10B_Dielectrical_material435_6897','F10_11B_Dielectrical_material437_6921',
-            'F11_12B_Dielectrical_material439_6945','F12_13B_Dielectrical_material441_6969','F13_14B_Dielectrical_material443_6993',
-            'F14_15B_Dielectrical_material445_7017','F15_16B_Dielectrical_material447_7041','F16_17B_Dielectrical_material449_7065',
-            'psfifty_205','psfifty_229','psfifty_253','psfifty_277','psfifty_301','psfifty_325','psfifty_349','psfifty_373'
-        ]
-        # 最後一個結構值沿用既有「最後一位」處理，材料清單維持比結構欄位少一筆。
-        material_layers = [all_material_layers[i] for i in selected_positions[:-1]]
-        _cell_placeholders = ','.join('?' for _ in material_layers)
-        cursor.execute(f"""
-            SELECT web_parameter, Value FROM [TPLM].[dbo].[t_tt_Cell_Data]
-            WHERE web_parameter IN ({_cell_placeholders}) AND CellName = ?
-        """, material_layers + [name])
-        _cell_map = {r.web_parameter: r.Value for r in cursor.fetchall()}
-        print(f'[RDPM_4][H3] material fields: requested={len(material_layers)}, found={len(_cell_map)}')
-
-        customer_RM=[]
-        for layename in material_layers:
-            v = _cell_map.get(layename)
-            customer_RM.append(v if v else '')
+        # layerA1-layerA50 與 structure 欄位依提供的對照同存於 Structurestorevalue。
+        # 每一個選中的大銅面欄位都讀取其對應 layerA 材料值。
+        customer_RM = get_stru_values_list(material_layers)
+        print(f'[RDPM_4][H3] layerA material fields: requested={len(material_layers)}, found={sum(bool(str(v).strip()) for v in customer_RM)}')
 
         # 第三層先判斷 ABF Type；各材料再路由到第四層面積節點。
         cursor.execute("""
@@ -311,8 +296,12 @@ def block_04_rdpm_grade(session_data=None):
             return value is None or str(value).strip().upper() in ('', 'N/A', 'N.A.', 'NA', 'NONE', 'NULL')
 
         def _parse_area(value):
+            text = str(value or '').strip().replace(',', '')
+            dimensions = re.fullmatch(r'(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)', text)
+            if dimensions:
+                return float(dimensions.group(1)) * float(dimensions.group(2))
             try:
-                return float(value)
+                return float(text)
             except (TypeError, ValueError):
                 return 0
 
@@ -366,11 +355,7 @@ def block_04_rdpm_grade(session_data=None):
                 f'hole={all_values[i]!r}, area={area_values[i]!r}, rank={rank!r}'
             )
 
-        # 最後一個結構欄位沿用既有最後一位處理，使用最後一個材料欄位。
-        final_rank = _h3_rank(customer_RM[-1], area_values[-1], all_values[-1])
-        if final_rank is not None:
-            RDPM4_temp.append(final_rank)
-        print(f'[RDPM_4][H3] final-layer rank={final_rank!r}; candidates={RDPM4_temp!r}')
+        print(f'[RDPM_4][H3] all selected layers evaluated; candidates={RDPM4_temp!r}')
 
         def get_best_value(values):
             priority = {'?':0,'R':1,'D':2,'P+':3,'P':4,'M':5}
