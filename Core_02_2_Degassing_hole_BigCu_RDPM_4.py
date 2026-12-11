@@ -231,31 +231,31 @@ def block_04_rdpm_grade(session_data=None):
         customer_RM = get_stru_values_list(material_layers)
         print(f'[RDPM_4][H3] layerA material fields: requested={len(material_layers)}, found={sum(bool(str(v).strip()) for v in customer_RM)}')
 
-        # 第三層先判斷 ABF Type；各材料再路由到第四層面積節點。
+        # 依序處理：layerA 空白判斷、ABF 清單有/無、ABF Type，再進入面積節點。
         cursor.execute("""
             SELECT branch_index, remark AS material, next_node_id
             FROM [TPLM].[dbo].[FlowNodeConfig]
-            WHERE node_id = ? AND branch_index BETWEEN 2 AND 10
+            WHERE node_id = ? AND branch_index BETWEEN 1 AND 9
             ORDER BY branch_index
-        """, 'Core_02_2:3-1')
+        """, 'Core_02_2:5-1')
         material_rows = cursor.fetchall()
         material_nodes = {}
         for row in material_rows:
             material = str(row.material or '').strip().upper()
             next_node = str(row.next_node_id or '').strip()
             if not material or not next_node:
-                raise ValueError(f"Invalid ABF type route at Core_02_2:3-1 branch {row.branch_index}.")
+                raise ValueError(f"Invalid ABF type route at Core_02_2:5-1 branch {row.branch_index}.")
             material_nodes[material] = next_node
 
         if not material_nodes:
-            raise RuntimeError('No ABF type branches found at Core_02_2:3-1; apply the FlowNodeConfig SQL update first.')
+            raise RuntimeError('No ABF type branches found at Core_02_2:5-1; apply the FlowNodeConfig SQL update first.')
         known_materials = set(material_nodes)
         cursor.execute("""
             SELECT node_id, branch_index, memo AS node_label, remark AS area_band, [True] AS true_value
             FROM [TPLM].[dbo].[FlowNodeConfig]
             WHERE node_id LIKE ?
             ORDER BY node_id, branch_index
-        """, 'Core[_]02[_]2:4-%')
+        """, 'Core[_]02[_]2:6-%')
         area_rule_rows = cursor.fetchall()
         rules_by_material = {}
         na_branch_by_material = {}
@@ -327,7 +327,7 @@ def block_04_rdpm_grade(session_data=None):
 
             material = _find_bigcu_material(material_text, known_materials)
             if material is None:
-                return _T('Core_02_2:3-1', 11)
+                return _T('Core_02_2:4-1', 2)
 
             area_kind, area = _classify_area(area_value)
             if area_kind == 'numeric':
@@ -337,7 +337,7 @@ def block_04_rdpm_grade(session_data=None):
                 return grade
             if area_kind == 'na':
                 branch = 1 if _is_na(hole_value) else 2
-                return _T('Core_02_2:5-1', branch)
+                return _T('Core_02_2:7-1', branch)
             return _T(material_nodes[material], other_branch_by_material[material])
 
         for i in range(len(material_layers)):
