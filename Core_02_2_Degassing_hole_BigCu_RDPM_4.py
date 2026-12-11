@@ -121,7 +121,7 @@ def block_04_rdpm_grade(session_data=None):
             s = str(raw).strip()
 
             # 視為空值
-            if s.upper() in ('', 'N/A', 'N.A.'):
+            if s.upper() in ('', 'N/A', 'N.A.', 'NA', 'NONE', 'NULL'):
                 values.append('')
                 continue
 
@@ -145,7 +145,8 @@ def block_04_rdpm_grade(session_data=None):
             else:
                 branch = 4
 
-            result = _T('Core_02_2:2-1', branch)
+            # Missing / N/A / blank BigCu area is explicitly graded M.
+            result = 'M' if branch == 1 else _T('Core_02_2:2-1', branch)
             RDPM4_temp.append(result)
             print(
                 f'[RDPM_4][{factory}] {layer}: raw={_stru_map.get(layer)!r}, '
