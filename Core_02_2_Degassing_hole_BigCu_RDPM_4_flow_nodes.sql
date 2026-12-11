@@ -159,7 +159,7 @@ CROSS APPLY (VALUES
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
 SELECT CONCAT(N'Core_02_2:7-', material_order), hole.branch_index,
-       N'', N'', hole.remark, hole.true_value, N'判斷Structure層別', N'', N''
+       N'', N'', hole.remark, hole.true_value, N'判斷Degassing Hole(um)', N'', N''
 FROM Materials
 CROSS APPLY (VALUES
     (1, N'N/A or N.A.', N'M'),
