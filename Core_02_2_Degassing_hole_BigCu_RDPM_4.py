@@ -248,36 +248,59 @@ def block_04_rdpm_grade(session_data=None):
             v = _cell_map.get(layename)
             customer_RM.append(v if v else '')
 
-        # 由 FlowNodeConfig 的 branch 4+ 讀取材料 × 面積區間矩陣。
+        # 第三層先判斷 ABF Type；各材料再路由到第四層面積節點。
         cursor.execute("""
-            SELECT branch_index, memo AS rule_spec, remark AS area_band,
-                   [True] AS true_value
+            SELECT branch_index, memo AS material, next_node_id
             FROM [TPLM].[dbo].[FlowNodeConfig]
-            WHERE node_id = ? AND branch_index >= 4
+            WHERE node_id = ? AND branch_index BETWEEN 1 AND 9
             ORDER BY branch_index
-        """, 'Core_02_2:2-2')
+        """, 'Core_02_2:3-1')
+        material_rows = cursor.fetchall()
+        material_nodes = {}
+        for row in material_rows:
+            material = str(row.material or '').strip().upper()
+            next_node = str(row.next_node_id or '').strip()
+            if not material or not next_node:
+                raise ValueError(f"Invalid ABF type route at Core_02_2:3-1 branch {row.branch_index}.")
+            material_nodes[material] = next_node
+
+        if not material_nodes:
+            raise RuntimeError('No ABF type branches found at Core_02_2:3-1; apply the FlowNodeConfig SQL update first.')
+        known_materials = set(material_nodes)
+        cursor.execute("""
+            SELECT node_id, branch_index, memo AS rule_spec, remark AS area_band, [True] AS true_value
+            FROM [TPLM].[dbo].[FlowNodeConfig]
+            WHERE node_id LIKE ?
+            ORDER BY node_id, branch_index
+        """, 'Core[_]02[_]2:4-%')
         area_rule_rows = cursor.fetchall()
         rules_by_material = {}
+        material_by_node = {node_id: material for material, node_id in material_nodes.items()}
         for rule_row in area_rule_rows:
-            rule_parts = str(rule_row.rule_spec or '').strip().split('|')
-            if len(rule_parts) != 3 or not rule_parts[0].strip():
-                raise ValueError(f"Invalid FlowNodeConfig memo rule at branch {rule_row.branch_index}; expected MATERIAL|LOW|UPPER.")
-            material = rule_parts[0].strip().upper()
-            bounds = rule_parts[1:]
+            node_id = str(rule_row.node_id or '').strip()
+            material = material_by_node.get(node_id)
+            bounds = str(rule_row.rule_spec or '').strip().split('|')
+            if not material or len(bounds) != 2:
+                raise ValueError(f"Invalid FlowNodeConfig area memo at {node_id} branch {rule_row.branch_index}; expected LOW|UPPER.")
             try:
                 low = None if bounds[0].strip() == '*' else float(bounds[0])
                 up = None if bounds[1].strip() == '*' else float(bounds[1])
             except ValueError as exc:
-                raise ValueError(f"Invalid FlowNodeConfig bounds at branch {rule_row.branch_index}.") from exc
+                raise ValueError(f"Invalid FlowNodeConfig bounds at {node_id} branch {rule_row.branch_index}.") from exc
             if low is not None and up is not None and low >= up:
-                raise ValueError(f"Invalid FlowNodeConfig range at branch {rule_row.branch_index}: low must be less than upper.")
-            grade = _T('Core_02_2:2-2', rule_row.branch_index)
+                raise ValueError(f"Invalid FlowNodeConfig range at {node_id} branch {rule_row.branch_index}: low must be less than upper.")
+            grade = '' if rule_row.true_value is None else str(rule_row.true_value).strip()
+            if grade == '？':
+                grade = '?'
             rules_by_material.setdefault(material, []).append((low, up, grade))
 
-        if not rules_by_material:
-            raise RuntimeError('No Core_02_2:2-2 material-area rules found; apply the FlowNodeConfig SQL update first.')
-        known_materials = set(rules_by_material)
-        print(f'[RDPM_4][H3] FlowNodeConfig area rules: rows={len(area_rule_rows)}, materials={len(known_materials)}')
+        missing_nodes = known_materials - set(rules_by_material)
+        if missing_nodes:
+            raise RuntimeError(f'Missing fourth-level area rules for ABF types: {sorted(missing_nodes)}.')
+        incomplete_nodes = {material: len(rules) for material, rules in rules_by_material.items() if len(rules) != 6}
+        if incomplete_nodes:
+            raise RuntimeError(f'Expected six fourth-level area branches per ABF type; found {incomplete_nodes}.')
+        print(f'[RDPM_4][H3] hierarchical FlowNodeConfig: ABF types={len(material_nodes)}, area rows={len(area_rule_rows)}')
 
         def _is_missing(value):
             return value is None or str(value).strip().upper() in ('', 'N/A', 'N.A.', 'NA', 'NONE', 'NULL')
@@ -291,7 +314,7 @@ def block_04_rdpm_grade(session_data=None):
         def _h3_rank(material_value, area_value, hole_value):
             material = _find_bigcu_material(material_value, known_materials)
             if material is None:
-                return _T('Core_02_2:2-2', 3)
+                return _T('Core_02_2:3-1', 10)
 
             area = _parse_area(area_value)
             if area == 0:
@@ -329,7 +352,7 @@ def block_04_rdpm_grade(session_data=None):
                         if rank is None:
                             print(f'[RDPM_4][H3] no FlowNodeConfig area range for current/previous materials at area={area!r}')
                 else:
-                    rank = _T('Core_02_2:2-2', 3)
+                    rank = _T('Core_02_2:3-1', 10)
 
             if rank is not None:
                 RDPM4_temp.append(rank)

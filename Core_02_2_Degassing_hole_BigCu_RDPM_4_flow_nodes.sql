@@ -1,10 +1,11 @@
 -- FlowNodeConfig update for Core_02_2 RDPM_4.
 -- The six-row matrix below is the maintainable source for ABF material/area grades.
--- It expands into one FlowNodeConfig row per material x area band (branches 4-57).
--- Matrix rules are stored in memo as MATERIAL|LOW|UPPER; '*' means an open bound.
+-- The third-level node classifies ABF Type, then routes to a fourth-level area node per type.
+-- Each fourth-level node has only six area branches; no 54-branch horizontal expansion.
+-- Material names and area bounds are stored in memo; '*' means an open bound.
 -- Range lower bound is inclusive and upper bound is exclusive. threshold_value, operator,
--- and parameter_remark remain blank for the matrix rows.
--- Obsolete matrix branch rows are removed during the update; base branches 1-3 are retained.
+-- and parameter_remark remain blank for the ABF type and area rows.
+-- Obsolete ABF type branches and fourth-level area nodes are removed during the update.
 -- Draft only: this script has not been executed against a database.
 
 DECLARE @Desired TABLE (
@@ -55,7 +56,26 @@ INSERT INTO @Desired VALUES
 (N'Core_02_2:2-1', 4, N'', N'', N'非數字', N'?', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-2', 1, N'', N'', N'大銅面面積為0且除氣孔空白', N'M', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-2', 2, N'', N'', N'大銅面面積為0且除氣孔有值', N'P+', N'判斷大銅面面積', N'', N''),
-(N'Core_02_2:2-2', 3, N'', N'', N'非ABF材料', N'P+', N'判斷大銅面面積', N'', N'');
+(N'Core_02_2:2-2', 4, N'', N'', N'ABF Type', N'', N'判斷ABF Type', N'', N'Core_02_2:3-1');
+
+;WITH Materials AS (
+    SELECT material.material_order, material.material_name
+    FROM (VALUES
+        (1, N'GX3'), (2, N'GX13R'), (3, N'GZ41'),
+        (4, N'NX04H'), (5, N'GL102'), (6, N'GL107'),
+        (7, N'GL114'), (8, N'GXT31'), (9, N'GX92')
+    ) AS material(material_order, material_name)
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT N'Core_02_2:3-1', material_order,
+       N'', N'', N'ABF Type', N'', material_name, N'',
+       CONCAT(N'Core_02_2:4-', material_order)
+FROM Materials;
+
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+VALUES (N'Core_02_2:3-1', 10, N'', N'', N'非ABF材料', N'P+', N'判斷ABF Type', N'', N'');
 
 ;WITH MatrixCells AS (
     SELECT matrix.band_order, matrix.band_label, matrix.low_bound, matrix.upper_bound,
@@ -72,18 +92,13 @@ INSERT INTO @Desired VALUES
         (8, N'GXT31', matrix.GXT31),
         (9, N'GX92',  matrix.GX92)
     ) AS cell(material_order, material_name, grade)
-),
-NumberedRules AS (
-    SELECT 3 + ROW_NUMBER() OVER (ORDER BY band_order, material_order) AS branch_index,
-           band_label, low_bound, upper_bound, material_name, grade
-    FROM MatrixCells
 )
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
-SELECT N'Core_02_2:2-2', branch_index,
+SELECT CONCAT(N'Core_02_2:4-', material_order), band_order,
        N'', N'', band_label, grade,
-       CONCAT(material_name, N'|', low_bound, N'|', upper_bound), N'', N''
-FROM NumberedRules;
+       CONCAT(low_bound, N'|', upper_bound), N'', N''
+FROM MatrixCells;
 
 SET XACT_ABORT ON;
 
@@ -126,11 +141,14 @@ BEGIN TRY
           AND target.branch_index = desired.branch_index
     );
 
-    -- Branches 4+ belong to the editable area matrix; remove stale rows no longer in the matrix.
+    -- Remove obsolete branch-3 type checks, stale routes, and obsolete fourth-level area rows.
     DELETE target
     FROM [TPLM].[dbo].[FlowNodeConfig] AS target
-    WHERE target.node_id = N'Core_02_2:2-2'
-      AND target.branch_index >= 4
+    WHERE (
+            (target.node_id = N'Core_02_2:2-2' AND (target.branch_index = 3 OR target.branch_index >= 5))
+            OR target.node_id LIKE N'Core[_]02[_]2:3-%'
+            OR target.node_id LIKE N'Core[_]02[_]2:4-%'
+          )
       AND NOT EXISTS (
           SELECT 1 FROM @Desired AS desired
           WHERE desired.node_id = target.node_id
