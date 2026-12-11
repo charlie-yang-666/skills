@@ -202,8 +202,8 @@ def block_04_rdpm_grade(session_data=None):
         # ============================================================
         # 批次查詢：只讀取 layer 對照需要的大銅面欄位，以及相同位置的除氣孔欄位。
         # ============================================================
-        material_layers = [_LAYER_A_BY_STRUCTURE[field] for field in layer_structure_fields]
-        _all_stru_fields = list(dict.fromkeys(selected_hole_fields + layer_structure_fields + material_layers))
+        layer_a_fields = [_LAYER_A_BY_STRUCTURE[field] for field in layer_structure_fields]
+        _all_stru_fields = list(dict.fromkeys(selected_hole_fields + layer_structure_fields + layer_a_fields))
         _stru_placeholders = ','.join('?' for _ in _all_stru_fields)
         cursor.execute(f"""
             SELECT variablename, variablevalue FROM [TPLM].[dbo].[Structurestorevalue]
@@ -226,9 +226,38 @@ def block_04_rdpm_grade(session_data=None):
         values = area_values  # 回傳只包含 layer 對照選中的面積欄位
         print(f'[RDPM_4][H3] area fields: selected={len(area_values)}, found={sum(bool(str(v).strip()) for v in area_values)}')
         # layerA1-layerA50 與 structure 欄位依提供的對照同存於 Structurestorevalue。
-        # 每一個選中的大銅面欄位都讀取其對應 layerA 材料值。
-        customer_RM = get_stru_values_list(material_layers)
-        print(f'[RDPM_4][H3] layerA material fields: requested={len(material_layers)}, found={sum(bool(str(v).strip()) for v in customer_RM)}')
+        layer_a_values = get_stru_values_list(layer_a_fields)
+        print(f'[RDPM_4][H3] layerA fields: requested={len(layer_a_fields)}, found={sum(bool(str(v).strip()) for v in layer_a_values)}')
+
+        # Product Structure 的材料字串仍由 psfifty/F-layer 欄位讀取，作為 ABF Type 比對來源。
+        all_material_layers = [
+            'psfifty_1','psfifty_25','psfifty_49','psfifty_73','psfifty_97','psfifty_121','psfifty_145','psfifty_169',
+            'F16_17F_Dielectrical_material385_5563','F15_16F_Dielectrical_material387_5587','F14_15F_Dielectrical_material389_5619',
+            'F13_14F_Dielectrical_material391_5643','F12_13F_Dielectrical_material393_5667','F11_12F_Dielectrical_material395_5691',
+            'F10_11F_Dielectrical_material397_5715','F9_10F_Dielectrical_material399_5739','F8_9F_Dielectrical_material401_5763',
+            'F7_8F_Dielectrical_material403_5787','F6_7F_Dielectrical_material405_5811','F5_6F_Dielectrical_material407_5835',
+            'F4_5F_Dielectrical_material409_5859','F3_4F_Dielectrical_material411_5883','F2_3F_Dielectrical_material413_5907',
+            'F1_2F_Dielectrical_material415_5931','Core_material_and_thickness417_5957','F1_2B_Dielectrical_material419_5983',
+            'F2_3B_Dielectrical_material421_6729','F3_4B_Dielectrical_material423_6753','F4_5B_Dielectrical_material425_6777',
+            'F5_6B_Dielectrical_material427_6801','F6_7B_Dielectrical_material429_6825','F7_8B_Dielectrical_material431_6849',
+            'F8_9B_Dielectrical_material433_6873','F9_10B_Dielectrical_material435_6897','F10_11B_Dielectrical_material437_6921',
+            'F11_12B_Dielectrical_material439_6945','F12_13B_Dielectrical_material441_6969','F13_14B_Dielectrical_material443_6993',
+            'F14_15B_Dielectrical_material445_7017','F15_16B_Dielectrical_material447_7041','F16_17B_Dielectrical_material449_7065',
+            'psfifty_205','psfifty_229','psfifty_253','psfifty_277','psfifty_301','psfifty_325','psfifty_349','psfifty_373'
+        ]
+        material_fields = [all_material_layers[position] for position in selected_positions[:-1]]
+        _cell_placeholders = ','.join('?' for _ in material_fields)
+        cursor.execute(f"""
+            SELECT web_parameter, Value FROM [TPLM].[dbo].[t_tt_Cell_Data]
+            WHERE web_parameter IN ({_cell_placeholders}) AND CellName = ?
+        """, material_fields + [name])
+        _cell_map = {row.web_parameter: row.Value for row in cursor.fetchall()}
+        customer_RM = [_cell_map.get(field) or '' for field in material_fields]
+        if not customer_RM:
+            raise RuntimeError(f'No Product Structure material fields resolved for layer={layer_value}.')
+        # The last area position shares the last available Product Structure material field.
+        customer_RM_by_area = customer_RM + [customer_RM[-1]]
+        print(f'[RDPM_4][H3] Product Structure material fields: requested={len(material_fields)}, found={len(_cell_map)}')
 
         # 依序處理：layerA 空白判斷、ABF 清單有/無、ABF Type，再進入面積節點。
         cursor.execute("""
@@ -326,12 +355,12 @@ def block_04_rdpm_grade(session_data=None):
             except ValueError:
                 return 'other', None
 
-        def _h3_rank(material_value, area_value, hole_value):
-            material_text = '' if material_value is None else str(material_value).strip()
-            if not material_text:
+        def _h3_rank(layer_a_value, product_material_value, area_value, hole_value):
+            layer_a_text = '' if layer_a_value is None else str(layer_a_value).strip()
+            if not layer_a_text:
                 return _T('Core_02_2:3-1', 1)
 
-            material = _find_bigcu_material(material_text, known_materials)
+            material = _find_bigcu_material(product_material_value, known_materials)
             if material is None:
                 return _T('Core_02_2:4-1', 2)
 
@@ -346,14 +375,15 @@ def block_04_rdpm_grade(session_data=None):
                 return _T(na_node_by_material[material], branch)
             return _T(material_nodes[material], other_branch_by_material[material])
 
-        for i in range(len(material_layers)):
-            rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
+        for i in range(len(layer_a_values)):
+            rank = _h3_rank(layer_a_values[i], customer_RM_by_area[i], area_values[i], all_values[i])
 
             if rank is not None:
                 RDPM4_temp.append(rank)
             print(
-                f'[RDPM_4][H3] material index={i}, material={customer_RM[i]!r}, '
-                f'hole={all_values[i]!r}, area={area_values[i]!r}, rank={rank!r}'
+                f'[RDPM_4][H3] layerA index={i}, layerA={layer_a_values[i]!r}, '
+                f'ProductStructure={customer_RM_by_area[i]!r}, hole={all_values[i]!r}, '
+                f'area={area_values[i]!r}, rank={rank!r}'
             )
 
         print(f'[RDPM_4][H3] all selected layers evaluated; candidates={RDPM4_temp!r}')
