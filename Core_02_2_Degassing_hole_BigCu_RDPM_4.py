@@ -3,55 +3,54 @@ import re
 import math
 
 
-_LAYER_A_STRUCTURE_SEQUENCE = (
-    tuple(range(161, 179))
-    + tuple(range(197, 204))
-    + tuple(range(179, 197))
-    + tuple(range(204, 211))
-)
-_LAYER_A_BY_STRUCTURE = {
-    f'structure_{structure_number}': f'layerA{layer_index}'
-    for layer_index, structure_number in enumerate(_LAYER_A_STRUCTURE_SEQUENCE, start=1)
-}
-
-
-def _build_layer_structure_fields(layer_count):
-    """Return the ordered structure-field list for an even layer count from 2 to 50."""
-    if layer_count < 2 or layer_count > 50 or layer_count % 2 != 0:
-        raise ValueError('layer_count must be an even number from 2 to 50')
-
-    fields = []
-    for pair_index in range(min(layer_count, 36) // 2):
-        fields.extend((
-            f'structure_{161 + pair_index}',
-            f'structure_{179 + pair_index}',
-        ))
-    for pair_index in range(max(0, layer_count - 36) // 2):
-        fields.extend((
-            f'structure_{197 + pair_index}',
-            f'structure_{204 + pair_index}',
-        ))
-
-    if len(fields) != layer_count or len(set(fields)) != layer_count:
-        raise AssertionError(f'Invalid structure mapping for {layer_count}L')
-    return fields
-
-
-def _find_bigcu_material(customer_rm, known_materials):
-    """Return the SQL-configured BigCu material contained in the customer value."""
-    material_text = re.sub(r'[^A-Z0-9]+', '', str(customer_rm or '').upper())
-    return next((m for m in sorted(known_materials, key=len, reverse=True) if m in material_text), None)
-
-
-def _lookup_bigcu_grade(material, area, rules_by_material):
-    """Find the area-band grade loaded from FlowNodeConfig."""
-    for low, up, grade in rules_by_material.get(material, ()):
-        if (low is None or area >= low) and (up is None or area < up):
-            return grade
-    return None
-
-
 def block_04_rdpm_grade(session_data=None):
+    _LAYER_A_STRUCTURE_SEQUENCE = (
+        tuple(range(161, 179))
+        + tuple(range(197, 204))
+        + tuple(range(179, 197))
+        + tuple(range(204, 211))
+    )
+    _LAYER_A_BY_STRUCTURE = {
+        f'structure_{structure_number}': f'layerA{layer_index}'
+        for layer_index, structure_number in enumerate(_LAYER_A_STRUCTURE_SEQUENCE, start=1)
+    }
+
+
+    def _build_layer_structure_fields(layer_count):
+        """Return the ordered structure-field list for an even layer count from 2 to 50."""
+        if layer_count < 2 or layer_count > 50 or layer_count % 2 != 0:
+            raise ValueError('layer_count must be an even number from 2 to 50')
+
+        fields = []
+        for pair_index in range(min(layer_count, 36) // 2):
+            fields.extend((
+                f'structure_{161 + pair_index}',
+                f'structure_{179 + pair_index}',
+            ))
+        for pair_index in range(max(0, layer_count - 36) // 2):
+            fields.extend((
+                f'structure_{197 + pair_index}',
+                f'structure_{204 + pair_index}',
+            ))
+
+        if len(fields) != layer_count or len(set(fields)) != layer_count:
+            raise AssertionError(f'Invalid structure mapping for {layer_count}L')
+        return fields
+
+
+    def _find_bigcu_material(customer_rm, known_materials):
+        """Return the SQL-configured BigCu material contained in the customer value."""
+        material_text = re.sub(r'[^A-Z0-9]+', '', str(customer_rm or '').upper())
+        return next((m for m in sorted(known_materials, key=len, reverse=True) if m in material_text), None)
+
+
+    def _lookup_bigcu_grade(material, area, rules_by_material):
+        """Find the area-band grade loaded from FlowNodeConfig."""
+        for low, up, grade in rules_by_material.get(material, ()):
+            if (low is None or area >= low) and (up is None or area < up):
+                return grade
+        return None
+
     #02-2. Degassing hole - 大銅面 (Sirith) RDPM_4
 
     conn = pyodbc.connect(
