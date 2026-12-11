@@ -1,8 +1,9 @@
 -- FlowNodeConfig update for Core_02_2 RDPM_4.
 -- The six-row matrix below is the maintainable source for ABF material/area grades.
 -- It expands into one FlowNodeConfig row per material x area band (branches 4-57).
--- threshold_value format: low|upper; '*' means an open bound; lower bound is inclusive,
--- upper bound is exclusive.
+-- Matrix rules are stored in memo as MATERIAL|LOW|UPPER; '*' means an open bound.
+-- Range lower bound is inclusive and upper bound is exclusive. threshold_value, operator,
+-- and parameter_remark remain blank for the matrix rows.
 -- Obsolete matrix branch rows are removed during the update; base branches 1-3 are retained.
 -- Draft only: this script has not been executed against a database.
 
@@ -80,8 +81,8 @@ NumberedRules AS (
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
 SELECT N'Core_02_2:2-2', branch_index,
-       CONCAT(low_bound, N'|', upper_bound), N'RANGE', band_label, grade,
-       N'判斷ABF材料/大銅面積', material_name, N''
+       N'', N'', band_label, grade,
+       CONCAT(material_name, N'|', low_bound, N'|', upper_bound), N'', N''
 FROM NumberedRules;
 
 SET XACT_ABORT ON;

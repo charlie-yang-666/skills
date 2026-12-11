@@ -250,9 +250,8 @@ def block_04_rdpm_grade(session_data=None):
 
         # 由 FlowNodeConfig 的 branch 4+ 讀取材料 × 面積區間矩陣。
         cursor.execute("""
-            SELECT branch_index, threshold_value, [operator] AS range_operator,
-                   remark AS area_band, [True] AS true_value,
-                   parameter_remark AS material
+            SELECT branch_index, memo AS rule_spec, remark AS area_band,
+                   [True] AS true_value
             FROM [TPLM].[dbo].[FlowNodeConfig]
             WHERE node_id = ? AND branch_index >= 4
             ORDER BY branch_index
@@ -260,10 +259,11 @@ def block_04_rdpm_grade(session_data=None):
         area_rule_rows = cursor.fetchall()
         rules_by_material = {}
         for rule_row in area_rule_rows:
-            material = str(rule_row.material or '').strip().upper()
-            bounds = str(rule_row.threshold_value or '').strip().split('|')
-            if not material or len(bounds) != 2 or str(rule_row.range_operator or '').strip().upper() != 'RANGE':
-                raise ValueError(f"Invalid FlowNodeConfig area rule at branch {rule_row.branch_index}.")
+            rule_parts = str(rule_row.rule_spec or '').strip().split('|')
+            if len(rule_parts) != 3 or not rule_parts[0].strip():
+                raise ValueError(f"Invalid FlowNodeConfig memo rule at branch {rule_row.branch_index}; expected MATERIAL|LOW|UPPER.")
+            material = rule_parts[0].strip().upper()
+            bounds = rule_parts[1:]
             try:
                 low = None if bounds[0].strip() == '*' else float(bounds[0])
                 up = None if bounds[1].strip() == '*' else float(bounds[1])
