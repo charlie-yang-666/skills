@@ -25,6 +25,33 @@ def _build_layer_structure_fields(layer_count):
     return fields
 
 
+_BIGCU_AREA_RULES = {
+    'GX3': [(None, 30, 'M'), (30, 60, 'P+'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GX13R': [(None, 30, 'M'), (30, 60, 'P+'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GZ41': [(60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'NX04H': [(None, 30, 'M'), (30, 60, 'P+'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GL102': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GL107': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GL114': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'P+'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GXT31': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'M'), (70, 90, 'P+'), (90, 100, 'P+'), (100, None, 'P+')],
+    'GX92': [(None, 30, 'M'), (30, 60, 'M'), (60, 70, 'M'), (70, 90, 'M'), (90, 100, 'P+'), (100, None, 'P+')],
+}
+
+
+def _find_bigcu_material(customer_rm):
+    """Return the known BigCu material contained in the customer material value."""
+    material_text = str(customer_rm or '').upper()
+    return next((m for m in sorted(_BIGCU_AREA_RULES, key=len, reverse=True) if m in material_text), None)
+
+
+def _lookup_bigcu_grade(material, area):
+    """Look up the legacy material/area grade without querying BigCu_tableuse."""
+    for low, up, grade in _BIGCU_AREA_RULES.get(material, ()):
+        if (low is None or area >= low) and (up is None or area < up):
+            return grade
+    return None
+
+
 def block_04_rdpm_grade(session_data=None):
     #02-2. Degassing hole - 大銅面 (Sirith) RDPM_4
 
@@ -234,169 +261,73 @@ def block_04_rdpm_grade(session_data=None):
             v = _cell_map.get(layename)
             customer_RM.append(v if v else '')
 
-        # ============================================================
-        # 批次查詢 3：BigCu_tableuse——內容不會隨迴圈變化，原本在迴圈
-        # 裡符合條件時就重查一次（最多可能查 40 次），這裡改成只查一次
-        # 拿到 bigcu_table 之後整段迴圈重複使用
-        # ============================================================
-        cursor.execute("""
-            SELECT Material, lowdown, upvalue, RDPM FROM [TPLM].[dbo].[BigCu_tableuse]
-        """)
-        rows = cursor.fetchall()
-        bigcu_table = [
-            {
-                'Material': row.Material,
-                'lowdown': row.lowdown,
-                'upvalue': row.upvalue,
-                'RDPM': row.RDPM
-            }
-            for row in rows
-        ]
-        H3_ABF = list(set(row['Material'] for row in bigcu_table))
-        print(f'[RDPM_4][H3] BigCu rows={len(bigcu_table)}, material types={len(H3_ABF)}')
+        # ABF 材料名稱及面積級距使用程式內規則，不再查詢 BigCu_tableuse。
+        print(f'[RDPM_4][H3] embedded BigCu rules: materials={len(_BIGCU_AREA_RULES)}')
+
+        def _is_missing(value):
+            return value is None or str(value).strip().upper() in ('', 'N/A', 'N.A.', 'NA', 'NONE', 'NULL')
+
+        def _parse_area(value):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return 0
+
+        def _h3_rank(material_value, area_value, hole_value):
+            material = _find_bigcu_material(material_value)
+            if material is None:
+                return _T('Core_02_2:2-2', 3)
+
+            area = _parse_area(area_value)
+            if area == 0:
+                branch = 1 if _is_missing(hole_value) else 2
+                return _T('Core_02_2:2-2', branch)
+
+            grade = _lookup_bigcu_grade(material, area)
+            if grade is None:
+                print(f'[RDPM_4][H3] no embedded area range: material={material!r}, area={area!r}')
+            return grade
+
+        def _best_rank(ranks):
+            priority = {'?': 0, 'R': 1, 'D': 2, 'P+': 3, 'P': 4, 'M': 5}
+            return min(ranks, key=lambda value: priority.get(value, 5))
 
         for i in range(len(material_layers)):
-            rank_start = len(RDPM4_temp)
-            RDPM4_updown=[]
-            if i == 0 :
-                if any(s in customer_RM[i] for s in H3_ABF):
-                    # 找出 customer_RM[i] 對應的 Material
-                    matched_material = None
-                    for material in set(row['Material'] for row in bigcu_table):
-                        if material and material in customer_RM[i]:
-                            matched_material = material
-                            break
+            current_material = _find_bigcu_material(customer_RM[i])
 
-                    # area_values[i] 轉 float
-                    try:
-                        area = float(area_values[i])
-                    except (TypeError, ValueError):
-                        area = 0
-                    if area == 0:
-                        if all_values[i] in ['N/A','N.A.','','None', None,' ']:
-                            RDPM4_temp.append(_T('Core_02_2:2-2', 1))
-                        else:
-                            RDPM4_temp.append(_T('Core_02_2:2-2', 2))
-                    else:
-                        # 找對應區間
-                        found = False
-                        for row in bigcu_table:
-                            if row['Material'] == matched_material:
-                                low = row['lowdown']
-                                up = row['upvalue']
-                                # 處理 None 邊界
-                                if (low is None or area >= low) and (up is None or area < up):
-                                    RDPM4_temp.append(row['RDPM'])
-                                    found = True
-                                    break
-                else:
-                    RDPM4_temp.append(_T('Core_02_2:2-2', 3))
-            # 中間的
+            if i == 0:
+                rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
             else:
-                if any(s in customer_RM[i] for s in H3_ABF) and any(s in customer_RM[i-1] for s in H3_ABF):
-                    # 找出 customer_RM[i] 對應的 Material
-                    matched_material = None
-                    for material in set(row['Material'] for row in bigcu_table):
-                        if material and material in customer_RM[i]:
-                            matched_material = material
-                            break
-
-                    # area_values[i] 轉 float
-                    try:
-                        area = float(area_values[i])
-                    except (TypeError, ValueError):
-                        area = 0
+                previous_material = _find_bigcu_material(customer_RM[i - 1])
+                if current_material and previous_material:
+                    area = _parse_area(area_values[i])
                     if area == 0:
-                        if all_values[i] in ['N/A','N.A.','','None', None,' ']:
-                            RDPM4_updown.append(_T('Core_02_2:2-2', 1))
-                        else:
-                            RDPM4_updown.append(_T('Core_02_2:2-2', 2))
+                        rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
                     else:
-                        # 找對應區間
-                        found = False
-                        for row in bigcu_table:
-                            if row['Material'] == matched_material:
-                                low = row['lowdown']
-                                up = row['upvalue']
-                                # 處理 None 邊界
-                                if (low is None or area >= low) and (up is None or area < up):
-                                    RDPM4_updown.append(row['RDPM'])
-                                    found = True
-                                    break
-
-
-                        # 找出 customer_RM[i-1] 對應的 Material
-                        matched_material = None
-                        for material in set(row['Material'] for row in bigcu_table):
-                            if material and material in customer_RM[i-1]:
-                                matched_material = material
-                                break
-                        #大同面面積值是一樣的
-                        # area_values[i] 轉 float
-                        # area = float(area_values[i])
-                        # 找對應區間
-                        found = False
-                        for row in bigcu_table:
-                            if row['Material'] == matched_material:
-                                low = row['lowdown']
-                                up = row['upvalue']
-                                # 處理 None 邊界
-                                if (low is None or area >= low) and (up is None or area < up):
-                                    RDPM4_updown.append(row['RDPM'])
-                                    found = True
-                                    break
-                        def get_best_value(values):
-                            priority = {'?':0,'R':1,'D':2,'P+':3,'P':4,'M':5}
-                            best = min(values, key=lambda x: priority.get(x, 5))
-                            return best
-
-                        RDPM4_temp.append(get_best_value(RDPM4_updown))
+                        applicable = [
+                            grade for grade in (
+                                _lookup_bigcu_grade(current_material, area),
+                                _lookup_bigcu_grade(previous_material, area),
+                            ) if grade is not None
+                        ]
+                        rank = _best_rank(applicable) if applicable else None
+                        if rank is None:
+                            print(f'[RDPM_4][H3] no embedded area range for current/previous materials at area={area!r}')
                 else:
-                    RDPM4_temp.append(_T('Core_02_2:2-2', 3))
+                    rank = _T('Core_02_2:2-2', 3)
 
-            new_ranks = RDPM4_temp[rank_start:]
-            hole_debug = all_values[i] if i < len(all_values) else '<missing>'
+            if rank is not None:
+                RDPM4_temp.append(rank)
             print(
                 f'[RDPM_4][H3] material index={i}, material={customer_RM[i]!r}, '
-                f'hole={hole_debug!r}, area={area_values[i]!r}, '
-                f'new result(s)={new_ranks!r}'
+                f'hole={all_values[i]!r}, area={area_values[i]!r}, rank={rank!r}'
             )
 
-        #最後一位
-        if (any(s in customer_RM[len(material_layers)-1] for s in H3_ABF)):
-            # 找出 customer_RM[i] 對應的 Material
-            matched_material = None
-            for material in set(row['Material'] for row in bigcu_table):
-                if material and material in customer_RM[len(material_layers)-1]:
-                    matched_material = material
-                    break
-
-            # area_values[i] 轉 float
-            try:
-                area = float(area_values[len(area_values)-1])
-            except (TypeError, ValueError):
-                area = 0
-            if area == 0:
-                if all_values[len(all_values)-1] in ['N/A','N.A.','','None', None,' ']:
-                    RDPM4_updown.append(_T('Core_02_2:2-2', 1))
-                else:
-                    RDPM4_updown.append(_T('Core_02_2:2-2', 2))
-            else:
-                # 找對應區間
-                found = False
-                for row in bigcu_table:
-                    if row['Material'] == matched_material:
-                        low = row['lowdown']
-                        up = row['upvalue']
-                        # 處理 None 邊界
-                        if (low is None or area >= low) and (up is None or area < up):
-                            RDPM4_temp.append(row['RDPM'])
-                            found = True
-                            break
-        elif (not any(s in customer_RM[len(material_layers)-1] for s in H3_ABF)):
-            RDPM4_temp.append(_T('Core_02_2:2-2', 3))
-
-        print(f'[RDPM_4][H3] after final-layer handling, candidates={RDPM4_temp!r}')
+        # 最後一個結構欄位沿用既有最後一位處理，使用最後一個材料欄位。
+        final_rank = _h3_rank(customer_RM[-1], area_values[-1], all_values[-1])
+        if final_rank is not None:
+            RDPM4_temp.append(final_rank)
+        print(f'[RDPM_4][H3] final-layer rank={final_rank!r}; candidates={RDPM4_temp!r}')
 
         def get_best_value(values):
             priority = {'?':0,'R':1,'D':2,'P+':3,'P':4,'M':5}
