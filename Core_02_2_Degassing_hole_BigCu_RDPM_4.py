@@ -269,6 +269,7 @@ def block_04_rdpm_grade(session_data=None):
             raise RuntimeError(f'No Product Structure material fields resolved for layer={layer_value}.')
         # The last area position shares the last available Product Structure material field.
         customer_RM_by_area = customer_RM + [customer_RM[-1]]
+        product_material_fields_by_area = material_fields + [material_fields[-1]]
         print(f'[RDPM_4][{factory}] Product Structure material fields: requested={len(material_fields)}, found={len(_cell_map)}')
 
         # 依序處理：layerA 空白判斷、ABF 清單有/無、ABF Type，再進入面積節點。
@@ -393,9 +394,10 @@ def block_04_rdpm_grade(session_data=None):
             if rank is not None:
                 RDPM4_temp.append(rank)
             print(
-                f'[RDPM_4][{factory}] layerA index={i}, layerA={layer_a_values[i]!r}, '
-                f'ProductStructure={customer_RM_by_area[i]!r}, hole={all_values[i]!r}, '
-                f'area={area_values[i]!r}, rank={rank!r}'
+                f'[RDPM_4][{factory}] layerA={layer_a_fields[i]}:{layer_a_values[i]!r}, '
+                f'ProductStructure={product_material_fields_by_area[i]}:{customer_RM_by_area[i]!r}, '
+                f'hole={selected_hole_fields[i]}:{all_values[i]!r}, '
+                f'area={layer_structure_fields[i]}:{area_values[i]!r}, rank={rank!r}'
             )
 
         print(f'[RDPM_4][{factory}] all selected layers evaluated; candidates={RDPM4_temp!r}')
