@@ -62,7 +62,7 @@ def block_04_rdpm_grade(session_data=None):
     session_data = session_data or {}
     name = session_data
 
-    partnum_list = ['S2', 'S2A', 'S3', 'YM', 'KF']
+    partnum_list = ['S2', 'S2A', 'S3', 'YM']
 
     # 查詢 layer，依 layer 數量選取 structure_161~structure_210
     cursor.execute("""
@@ -187,7 +187,19 @@ def block_04_rdpm_grade(session_data=None):
         RDPM_4 = get_best_value(RDPM4_temp) if RDPM4_temp else ''
 
         print(f'[RDPM_4][{factory}] priority-selected result={RDPM_4!r}; candidates={RDPM4_temp!r}')
-    elif factory=='H3':#還要確認一下，先看Type再看面積，然後要配合02-1. Degassing hole的list去算
+    elif factory in ('H3', 'KF'):
+        if factory == 'H3':
+            blank_node_id = 'Core_02_2:3-1'
+            membership_node_id = 'Core_02_2:4-1'
+            material_node_id = 'Core_02_2:5-1'
+            area_node_pattern = 'Core[_]02[_]2:6-%'
+            expected_material_count = 9
+        else:  # KF uses an independent FlowNodeConfig branch and threshold matrix.
+            blank_node_id = 'Core_02_2:3-2'
+            membership_node_id = 'Core_02_2:4-2'
+            material_node_id = 'Core_02_2:5-2'
+            area_node_pattern = 'Core[_]02[_]2:8-%'
+            expected_material_count = 3
         stru_1 = [f'structure_{i}' for i in range(28, 10, -1)]
         stru_2 = [f'structure_{i}' for i in range(125, 118, -1)]
         stru_3 = [f'structure_{i}' for i in range(65, 83)]
@@ -219,15 +231,15 @@ def block_04_rdpm_grade(session_data=None):
             return values
 
         all_values = get_stru_values_list(selected_hole_fields)
-        print(f"[RDPM_4][H3] selected Degassing hole values: {all_values!r}")
-        print(f'[RDPM_4][H3] degassing fields: selected={len(all_values)}, nonblank={sum(bool(str(v).strip()) for v in all_values)}')
+        print(f"[RDPM_4][{factory}] selected Degassing hole values: {all_values!r}")
+        print(f'[RDPM_4][{factory}] degassing fields: selected={len(all_values)}, nonblank={sum(bool(str(v).strip()) for v in all_values)}')
         # 2. 大銅面面積(mm2) Area - Top/Bot Layer
         area_values = get_stru_values_list(layer_structure_fields)
         values = area_values  # 回傳只包含 layer 對照選中的面積欄位
-        print(f'[RDPM_4][H3] area fields: selected={len(area_values)}, found={sum(bool(str(v).strip()) for v in area_values)}')
+        print(f'[RDPM_4][{factory}] area fields: selected={len(area_values)}, found={sum(bool(str(v).strip()) for v in area_values)}')
         # layerA1-layerA50 與 structure 欄位依提供的對照同存於 Structurestorevalue。
         layer_a_values = get_stru_values_list(layer_a_fields)
-        print(f'[RDPM_4][H3] layerA fields: requested={len(layer_a_fields)}, found={sum(bool(str(v).strip()) for v in layer_a_values)}')
+        print(f'[RDPM_4][{factory}] layerA fields: requested={len(layer_a_fields)}, found={sum(bool(str(v).strip()) for v in layer_a_values)}')
 
         # Product Structure 的材料字串仍由 psfifty/F-layer 欄位讀取，作為 ABF Type 比對來源。
         all_material_layers = [
@@ -257,26 +269,26 @@ def block_04_rdpm_grade(session_data=None):
             raise RuntimeError(f'No Product Structure material fields resolved for layer={layer_value}.')
         # The last area position shares the last available Product Structure material field.
         customer_RM_by_area = customer_RM + [customer_RM[-1]]
-        print(f'[RDPM_4][H3] Product Structure material fields: requested={len(material_fields)}, found={len(_cell_map)}')
+        print(f'[RDPM_4][{factory}] Product Structure material fields: requested={len(material_fields)}, found={len(_cell_map)}')
 
         # 依序處理：layerA 空白判斷、ABF 清單有/無、ABF Type，再進入面積節點。
         cursor.execute("""
             SELECT branch_index, remark AS material, next_node_id
             FROM [TPLM].[dbo].[FlowNodeConfig]
-            WHERE node_id = ? AND branch_index BETWEEN 1 AND 9
+            WHERE node_id = ? AND branch_index BETWEEN 1 AND ?
             ORDER BY branch_index
-        """, 'Core_02_2:5-1')
+        """, material_node_id, expected_material_count)
         material_rows = cursor.fetchall()
         material_nodes = {}
         for row in material_rows:
             material = str(row.material or '').strip().upper()
             next_node = str(row.next_node_id or '').strip()
             if not material or not next_node:
-                raise ValueError(f"Invalid ABF type route at Core_02_2:5-1 branch {row.branch_index}.")
+                raise ValueError(f"Invalid ABF type route at {material_node_id} branch {row.branch_index}.")
             material_nodes[material] = next_node
 
-        if not material_nodes:
-            raise RuntimeError('No ABF type branches found at Core_02_2:5-1; apply the FlowNodeConfig SQL update first.')
+        if len(material_nodes) != expected_material_count:
+            raise RuntimeError(f'Expected {expected_material_count} ABF types at {material_node_id}, found {len(material_nodes)}; apply the FlowNodeConfig SQL update first.')
         known_materials = set(material_nodes)
         cursor.execute("""
             SELECT node_id, branch_index, memo AS node_label, remark AS area_band,
@@ -284,7 +296,7 @@ def block_04_rdpm_grade(session_data=None):
             FROM [TPLM].[dbo].[FlowNodeConfig]
             WHERE node_id LIKE ?
             ORDER BY node_id, branch_index
-        """, 'Core[_]02[_]2:6-%')
+        """, area_node_pattern)
         area_rule_rows = cursor.fetchall()
         rules_by_material = {}
         na_branch_by_material = {}
@@ -336,7 +348,7 @@ def block_04_rdpm_grade(session_data=None):
                 for (_, previous_upper, _), (lower, _, _) in zip(ordered_rules, ordered_rules[1:])
             ):
                 raise RuntimeError(f'Fourth-level area ranges for {material} must continuously cover 0 and above.')
-        print(f'[RDPM_4][H3] hierarchical FlowNodeConfig: ABF types={len(material_nodes)}, area rows={len(area_rule_rows)}')
+        print(f'[RDPM_4][{factory}] hierarchical FlowNodeConfig: ABF types={len(material_nodes)}, area rows={len(area_rule_rows)}')
 
         def _is_na(value):
             return str(value or '').strip().upper() in ('N/A', 'N.A.')
@@ -355,20 +367,20 @@ def block_04_rdpm_grade(session_data=None):
             except ValueError:
                 return 'other', None
 
-        def _h3_rank(layer_a_value, product_material_value, area_value, hole_value):
+        def _abf_rank(layer_a_value, product_material_value, area_value, hole_value):
             layer_a_text = '' if layer_a_value is None else str(layer_a_value).strip()
             if not layer_a_text:
-                return _T('Core_02_2:3-1', 1)
+                return _T(blank_node_id, 1)
 
             material = _find_bigcu_material(product_material_value, known_materials)
             if material is None:
-                return _T('Core_02_2:4-1', 2)
+                return _T(membership_node_id, 2)
 
             area_kind, area = _classify_area(area_value)
             if area_kind == 'numeric':
                 grade = _lookup_bigcu_grade(material, area, rules_by_material)
                 if grade is None:
-                    print(f'[RDPM_4][H3] no FlowNodeConfig area range: material={material!r}, area={area!r}')
+                    print(f'[RDPM_4][{factory}] no FlowNodeConfig area range: material={material!r}, area={area!r}')
                 return grade
             if area_kind == 'na':
                 branch = 1 if _is_na(hole_value) else 2
@@ -376,17 +388,17 @@ def block_04_rdpm_grade(session_data=None):
             return _T(material_nodes[material], other_branch_by_material[material])
 
         for i in range(len(layer_a_values)):
-            rank = _h3_rank(layer_a_values[i], customer_RM_by_area[i], area_values[i], all_values[i])
+            rank = _abf_rank(layer_a_values[i], customer_RM_by_area[i], area_values[i], all_values[i])
 
             if rank is not None:
                 RDPM4_temp.append(rank)
             print(
-                f'[RDPM_4][H3] layerA index={i}, layerA={layer_a_values[i]!r}, '
+                f'[RDPM_4][{factory}] layerA index={i}, layerA={layer_a_values[i]!r}, '
                 f'ProductStructure={customer_RM_by_area[i]!r}, hole={all_values[i]!r}, '
                 f'area={area_values[i]!r}, rank={rank!r}'
             )
 
-        print(f'[RDPM_4][H3] all selected layers evaluated; candidates={RDPM4_temp!r}')
+        print(f'[RDPM_4][{factory}] all selected layers evaluated; candidates={RDPM4_temp!r}')
 
         def get_best_value(values):
             priority = {'?':0,'R':1,'D':2,'P+':3,'P':4,'M':5}

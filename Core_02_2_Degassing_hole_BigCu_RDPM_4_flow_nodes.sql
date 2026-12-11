@@ -1,7 +1,7 @@
 -- FlowNodeConfig update for Core_02_2 RDPM_4.
 -- The six-row matrix below is the maintainable source for ABF material/area grades.
--- H3 decision path: layer selection -> blank layerA -> ABF-list membership -> ABF Type -> area.
--- Consecutive numeric area bands with the same grade are merged; N/A area uses a level-seven hole check.
+-- H3/KF decision paths are independent: layer -> blank layerA -> ABF-list yes/no -> type -> area.
+-- Adjacent equal grades merge; each material has its own N/A Degassing Hole decision node.
 -- The decision node labels are stored in memo; ABF type and area-range labels are stored in remark.
 -- Area ranges use inclusive lower and exclusive upper bounds. threshold_value, operator, and
 -- parameter_remark remain blank for the ABF type and area rows.
@@ -45,15 +45,35 @@ INSERT INTO @AreaMatrix VALUES
 (5, N'90',  N'100', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+'),
 (6, N'100', N'*',   N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+');
 
+DECLARE @KFAreaMatrix TABLE (
+    band_order INT NOT NULL PRIMARY KEY,
+    low_bound NVARCHAR(10) NOT NULL,
+    upper_bound NVARCHAR(10) NOT NULL,
+    GL102 NVARCHAR(10) NOT NULL,
+    GL107 NVARCHAR(10) NOT NULL,
+    GXT31GCP NVARCHAR(10) NOT NULL
+);
+
+-- KF CSV blank cells are merged ranges: M below 60 mm2; P+ from 60 mm2 and above.
+INSERT INTO @KFAreaMatrix VALUES
+(1, N'0',   N'30',  N'M',  N'M',  N'M'),
+(2, N'30',  N'60',  N'M',  N'M',  N'M'),
+(3, N'60',  N'70',  N'P+', N'P+', N'P+'),
+(4, N'70',  N'90',  N'P+', N'P+', N'P+'),
+(5, N'90',  N'100', N'P+', N'P+', N'P+'),
+(6, N'100', N'*',   N'P+', N'P+', N'P+');
+
 -- Factory routes and the fixed exceptional cases.
 INSERT INTO @Desired VALUES
-(N'Core_02_2:1-1', 1, N'', N'', N'S2/S2A/S3/YM/KF', N'', N'判斷廠區', N'', N'Core_02_2:2-1'),
+(N'Core_02_2:1-1', 1, N'', N'', N'S2/S2A/S3/YM', N'', N'判斷廠區', N'', N'Core_02_2:2-1'),
 (N'Core_02_2:1-1', 2, N'', N'', N'H3', N'', N'判斷廠區', N'', N'Core_02_2:2-2'),
+(N'Core_02_2:1-1', 3, N'', N'', N'KF', N'', N'判斷廠區', N'', N'Core_02_2:2-3'),
 (N'Core_02_2:2-1', 1, N'', N'', N'空白或N/A', N'M', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-1', 2, N'', N'', N'>40', N'P+', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-1', 3, N'', N'', N'<=40', N'M', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-1', 4, N'', N'', N'非數字', N'?', N'判斷大銅面面積', N'', N''),
-(N'Core_02_2:2-2', 1, N'', N'', N'2L~50L偶數', N'', N'判斷Structure層別', N'', N'Core_02_2:3-1');
+(N'Core_02_2:2-2', 1, N'', N'', N'2L~50L偶數', N'', N'判斷Structure層別', N'', N'Core_02_2:3-1'),
+(N'Core_02_2:2-3', 1, N'', N'', N'2L~50L偶數', N'', N'判斷Structure層別', N'', N'Core_02_2:3-2');
 
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
@@ -61,7 +81,11 @@ VALUES
     (N'Core_02_2:3-1', 1, N'', N'', N'空白', N'M', N'判斷layerA是否空白', N'', N''),
     (N'Core_02_2:3-1', 2, N'', N'', N'非空白', N'', N'判斷layerA是否空白', N'', N'Core_02_2:4-1'),
     (N'Core_02_2:4-1', 1, N'', N'', N'有在ABF Type表上', N'', N'判斷ABF Type清單', N'', N'Core_02_2:5-1'),
-    (N'Core_02_2:4-1', 2, N'', N'', N'不在ABF Type表上', N'P+', N'判斷ABF Type清單', N'', N'');
+    (N'Core_02_2:4-1', 2, N'', N'', N'不在ABF Type表上', N'P+', N'判斷ABF Type清單', N'', N''),
+    (N'Core_02_2:3-2', 1, N'', N'', N'空白', N'M', N'判斷layerA是否空白', N'', N''),
+    (N'Core_02_2:3-2', 2, N'', N'', N'非空白', N'', N'判斷layerA是否空白', N'', N'Core_02_2:4-2'),
+    (N'Core_02_2:4-2', 1, N'', N'', N'有在ABF Type表上', N'', N'判斷ABF Type清單', N'', N'Core_02_2:5-2'),
+    (N'Core_02_2:4-2', 2, N'', N'', N'不在ABF Type表上', N'P+', N'判斷ABF Type清單', N'', N'');
 
 ;WITH Materials AS (
     SELECT material.material_order, material.material_name
@@ -77,6 +101,21 @@ SELECT N'Core_02_2:5-1', material_order,
        N'', N'', material_name, N'', N'判斷ABF Type', N'',
        CONCAT(N'Core_02_2:6-', material_order)
 FROM Materials;
+
+;WITH KFMaterials AS (
+    SELECT material.material_order, material.material_name
+    FROM (VALUES
+        (1, N'GL102'),
+        (2, N'GL107'),
+        (3, N'GXT31GCP')
+    ) AS material(material_order, material_name)
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT N'Core_02_2:5-2', material_order,
+       N'', N'', material_name, N'', N'判斷ABF Type', N'',
+       CONCAT(N'Core_02_2:8-', material_order)
+FROM KFMaterials;
 
 ;WITH MatrixCells AS (
     SELECT matrix.band_order, matrix.low_bound, matrix.upper_bound,
@@ -124,6 +163,84 @@ SELECT CONCAT(N'Core_02_2:6-', material_order), branch_index,
             ELSE CONCAT(low_bound, N'~<', upper_bound) END,
        grade, material_name, N'', N''
 FROM MergedRanges;
+
+;WITH KFMatrixCells AS (
+    SELECT matrix.band_order, matrix.low_bound, matrix.upper_bound,
+           cell.material_order, cell.material_name, cell.grade
+    FROM @KFAreaMatrix AS matrix
+    CROSS APPLY (VALUES
+        (1, N'GL102', matrix.GL102),
+        (2, N'GL107', matrix.GL107),
+        (3, N'GXT31GCP', matrix.GXT31GCP)
+    ) AS cell(material_order, material_name, grade)
+),
+KFTaggedCells AS (
+    SELECT *, band_order - ROW_NUMBER() OVER (
+        PARTITION BY material_order, grade ORDER BY band_order
+    ) AS consecutive_group
+    FROM KFMatrixCells
+),
+KFGroupedRanges AS (
+    SELECT material_order, material_name, grade, consecutive_group,
+           MIN(band_order) AS first_band, MAX(band_order) AS last_band
+    FROM KFTaggedCells
+    GROUP BY material_order, material_name, grade, consecutive_group
+),
+KFMergedRanges AS (
+    SELECT grouped.material_order, grouped.material_name, grouped.grade,
+           grouped.first_band, first_row.low_bound, last_row.upper_bound,
+           ROW_NUMBER() OVER (PARTITION BY grouped.material_order ORDER BY grouped.first_band) AS branch_index
+    FROM KFGroupedRanges AS grouped
+    JOIN @KFAreaMatrix AS first_row ON first_row.band_order = grouped.first_band
+    JOIN @KFAreaMatrix AS last_row ON last_row.band_order = grouped.last_band
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT CONCAT(N'Core_02_2:8-', material_order), branch_index,
+       N'', N'',
+       CASE WHEN upper_bound = N'*' THEN CONCAT(N'>=', low_bound)
+            ELSE CONCAT(low_bound, N'~<', upper_bound) END,
+       grade, material_name, N'', N''
+FROM KFMergedRanges;
+
+;WITH KFMaterials AS (
+    SELECT material.material_order, material.material_name
+    FROM (VALUES (1, N'GL102'), (2, N'GL107'), (3, N'GXT31GCP'))
+        AS material(material_order, material_name)
+),
+AreaCounts AS (
+    SELECT node_id, MAX(branch_index) AS last_area_branch
+    FROM @Desired
+    WHERE node_id LIKE N'Core[_]02[_]2:8-%'
+    GROUP BY node_id
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT CONCAT(N'Core_02_2:8-', material.material_order),
+       areas.last_area_branch + special.branch_offset,
+       N'', N'', special.remark, special.true_value, material.material_name, N'',
+       CASE WHEN special.branch_offset = 1 THEN CONCAT(N'Core_02_2:9-', material.material_order) ELSE N'' END
+FROM KFMaterials AS material
+JOIN AreaCounts AS areas
+  ON areas.node_id = CONCAT(N'Core_02_2:8-', material.material_order)
+CROSS APPLY (VALUES
+    (1, N'N/A or N.A.', N''),
+    (2, N'其他', N'?')
+) AS special(branch_offset, remark, true_value);
+
+;WITH KFMaterials AS (
+    SELECT material.material_order
+    FROM (VALUES (1), (2), (3)) AS material(material_order)
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT CONCAT(N'Core_02_2:9-', material_order), hole.branch_index,
+       N'', N'', hole.remark, hole.true_value, N'判斷Degassing Hole(um)', N'', N''
+FROM KFMaterials
+CROSS APPLY (VALUES
+    (1, N'N/A or N.A.', N'M'),
+    (2, N'不為N/A且不為N.A.', N'P+')
+) AS hole(branch_index, remark, true_value);
 
 ;WITH Materials AS (
     SELECT material.material_order, material.material_name
@@ -207,16 +324,19 @@ BEGIN TRY
           AND target.branch_index = desired.branch_index
     );
 
-    -- Remove obsolete H3 routes/type branches and stale fourth-/fifth-level decision rows.
+    -- Remove stale H3/KF route, membership, type, area, and hole-check rows not in this version.
     DELETE target
     FROM [TPLM].[dbo].[FlowNodeConfig] AS target
     WHERE (
             target.node_id = N'Core_02_2:2-2'
+            OR target.node_id = N'Core_02_2:2-3'
             OR target.node_id LIKE N'Core[_]02[_]2:3-%'
             OR target.node_id LIKE N'Core[_]02[_]2:4-%'
             OR target.node_id LIKE N'Core[_]02[_]2:5-%'
             OR target.node_id LIKE N'Core[_]02[_]2:6-%'
             OR target.node_id LIKE N'Core[_]02[_]2:7-%'
+            OR target.node_id LIKE N'Core[_]02[_]2:8-%'
+            OR target.node_id LIKE N'Core[_]02[_]2:9-%'
           )
       AND NOT EXISTS (
           SELECT 1 FROM @Desired AS desired
