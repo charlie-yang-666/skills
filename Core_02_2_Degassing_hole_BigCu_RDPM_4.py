@@ -250,7 +250,7 @@ def block_04_rdpm_grade(session_data=None):
 
         # 第三層先判斷 ABF Type；各材料再路由到第四層面積節點。
         cursor.execute("""
-            SELECT branch_index, memo AS material, next_node_id
+            SELECT branch_index, remark AS material, next_node_id
             FROM [TPLM].[dbo].[FlowNodeConfig]
             WHERE node_id = ? AND branch_index BETWEEN 1 AND 9
             ORDER BY branch_index
@@ -268,7 +268,7 @@ def block_04_rdpm_grade(session_data=None):
             raise RuntimeError('No ABF type branches found at Core_02_2:3-1; apply the FlowNodeConfig SQL update first.')
         known_materials = set(material_nodes)
         cursor.execute("""
-            SELECT node_id, branch_index, memo AS rule_spec, remark AS area_band, [True] AS true_value
+            SELECT node_id, branch_index, memo AS node_label, remark AS area_band, [True] AS true_value
             FROM [TPLM].[dbo].[FlowNodeConfig]
             WHERE node_id LIKE ?
             ORDER BY node_id, branch_index
@@ -279,14 +279,15 @@ def block_04_rdpm_grade(session_data=None):
         for rule_row in area_rule_rows:
             node_id = str(rule_row.node_id or '').strip()
             material = material_by_node.get(node_id)
-            bounds = str(rule_row.rule_spec or '').strip().split('|')
-            if not material or len(bounds) != 2:
-                raise ValueError(f"Invalid FlowNodeConfig area memo at {node_id} branch {rule_row.branch_index}; expected LOW|UPPER.")
-            try:
-                low = None if bounds[0].strip() == '*' else float(bounds[0])
-                up = None if bounds[1].strip() == '*' else float(bounds[1])
-            except ValueError as exc:
-                raise ValueError(f"Invalid FlowNodeConfig bounds at {node_id} branch {rule_row.branch_index}.") from exc
+            area_band = str(rule_row.area_band or '').strip()
+            range_match = re.fullmatch(r'(\d+(?:\.\d+)?)\s*~\s*<\s*(\d+(?:\.\d+)?)', area_band)
+            open_match = re.fullmatch(r'>=\s*(\d+(?:\.\d+)?)', area_band)
+            if not material or not (range_match or open_match):
+                raise ValueError(f"Invalid FlowNodeConfig area remark at {node_id} branch {rule_row.branch_index}: {area_band!r}.")
+            if range_match:
+                low, up = map(float, range_match.groups())
+            else:
+                low, up = float(open_match.group(1)), None
             if low is not None and up is not None and low >= up:
                 raise ValueError(f"Invalid FlowNodeConfig range at {node_id} branch {rule_row.branch_index}: low must be less than upper.")
             grade = '' if rule_row.true_value is None else str(rule_row.true_value).strip()

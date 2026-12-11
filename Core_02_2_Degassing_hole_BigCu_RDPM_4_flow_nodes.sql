@@ -2,9 +2,9 @@
 -- The six-row matrix below is the maintainable source for ABF material/area grades.
 -- The third-level node classifies ABF Type, then routes to a fourth-level area node per type.
 -- Each fourth-level node has only six area branches; no 54-branch horizontal expansion.
--- Material names and area bounds are stored in memo; '*' means an open bound.
--- Range lower bound is inclusive and upper bound is exclusive. threshold_value, operator,
--- and parameter_remark remain blank for the ABF type and area rows.
+-- The decision node labels are stored in memo; ABF type and area-range labels are stored in remark.
+-- Area ranges use inclusive lower and exclusive upper bounds. threshold_value, operator, and
+-- parameter_remark remain blank for the ABF type and area rows.
 -- Obsolete ABF type branches and fourth-level area nodes are removed during the update.
 -- Draft only: this script has not been executed against a database.
 
@@ -24,8 +24,6 @@ DECLARE @Desired TABLE (
 DECLARE @AreaMatrix TABLE (
     band_order INT NOT NULL PRIMARY KEY,
     band_label NVARCHAR(30) NOT NULL,
-    low_bound NVARCHAR(10) NOT NULL,
-    upper_bound NVARCHAR(10) NOT NULL,
     GX3 NVARCHAR(10) NOT NULL,
     GX13R NVARCHAR(10) NOT NULL,
     GZ41 NVARCHAR(10) NOT NULL,
@@ -39,12 +37,12 @@ DECLARE @AreaMatrix TABLE (
 
 -- Matrix values are arranged like the supplied image: one row per area band.
 INSERT INTO @AreaMatrix VALUES
-(1, N'0~<30',  N'*',   N'30',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M'),
-(2, N'30~<60', N'30',  N'60',  N'P+', N'P+', N'P+', N'P+', N'M',  N'M',  N'M',  N'M',  N'M'),
-(3, N'60~<70', N'60',  N'70',  N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M',  N'M'),
-(4, N'70~<90', N'70',  N'90',  N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M'),
-(5, N'90~<100',N'90',  N'100', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+'),
-(6, N'>=100',   N'100', N'*',   N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+');
+(1, N'0~<30',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M'),
+(2, N'30~<60', N'P+', N'P+', N'P+', N'P+', N'M',  N'M',  N'M',  N'M',  N'M'),
+(3, N'60~<70', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M',  N'M'),
+(4, N'70~<90', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M'),
+(5, N'90~<100',N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+'),
+(6, N'>=100',   N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+');
 
 -- Factory routes and the fixed exceptional cases.
 INSERT INTO @Desired VALUES
@@ -69,7 +67,7 @@ INSERT INTO @Desired VALUES
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
 SELECT N'Core_02_2:3-1', material_order,
-       N'', N'', N'ABF Type', N'', material_name, N'',
+       N'', N'', material_name, N'', N'判斷ABF Type', N'',
        CONCAT(N'Core_02_2:4-', material_order)
 FROM Materials;
 
@@ -78,7 +76,7 @@ INSERT INTO @Desired
 VALUES (N'Core_02_2:3-1', 10, N'', N'', N'非ABF材料', N'P+', N'判斷ABF Type', N'', N'');
 
 ;WITH MatrixCells AS (
-    SELECT matrix.band_order, matrix.band_label, matrix.low_bound, matrix.upper_bound,
+    SELECT matrix.band_order, matrix.band_label,
            cell.material_order, cell.material_name, cell.grade
     FROM @AreaMatrix AS matrix
     CROSS APPLY (VALUES
@@ -97,7 +95,7 @@ INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
 SELECT CONCAT(N'Core_02_2:4-', material_order), band_order,
        N'', N'', band_label, grade,
-       CONCAT(low_bound, N'|', upper_bound), N'', N''
+       material_name, N'', N''
 FROM MatrixCells;
 
 SET XACT_ABORT ON;
