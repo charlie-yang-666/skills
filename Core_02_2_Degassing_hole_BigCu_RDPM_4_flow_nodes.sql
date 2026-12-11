@@ -1,7 +1,7 @@
 -- FlowNodeConfig update for Core_02_2 RDPM_4.
 -- The six-row matrix below is the maintainable source for ABF material/area grades.
 -- The third-level node classifies ABF Type, then routes to a fourth-level area node per type.
--- Each fourth-level node has only six area branches; no 54-branch horizontal expansion.
+-- Consecutive area bands with the same grade are merged into one fourth-level branch.
 -- The decision node labels are stored in memo; ABF type and area-range labels are stored in remark.
 -- Area ranges use inclusive lower and exclusive upper bounds. threshold_value, operator, and
 -- parameter_remark remain blank for the ABF type and area rows.
@@ -23,7 +23,8 @@ DECLARE @Desired TABLE (
 
 DECLARE @AreaMatrix TABLE (
     band_order INT NOT NULL PRIMARY KEY,
-    band_label NVARCHAR(30) NOT NULL,
+    low_bound NVARCHAR(10) NOT NULL,
+    upper_bound NVARCHAR(10) NOT NULL,
     GX3 NVARCHAR(10) NOT NULL,
     GX13R NVARCHAR(10) NOT NULL,
     GZ41 NVARCHAR(10) NOT NULL,
@@ -37,12 +38,12 @@ DECLARE @AreaMatrix TABLE (
 
 -- Matrix values are arranged like the supplied image: one row per area band.
 INSERT INTO @AreaMatrix VALUES
-(1, N'0~<30',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M'),
-(2, N'30~<60', N'P+', N'P+', N'P+', N'P+', N'M',  N'M',  N'M',  N'M',  N'M'),
-(3, N'60~<70', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M',  N'M'),
-(4, N'70~<90', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M'),
-(5, N'90~<100',N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+'),
-(6, N'>=100',   N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+');
+(1, N'0',   N'30',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M',  N'M'),
+(2, N'30',  N'60',  N'P+', N'P+', N'P+', N'P+', N'M',  N'M',  N'M',  N'M',  N'M'),
+(3, N'60',  N'70',  N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M',  N'M'),
+(4, N'70',  N'90',  N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'M'),
+(5, N'90',  N'100', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+'),
+(6, N'100', N'*',   N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+', N'P+');
 
 -- Factory routes and the fixed exceptional cases.
 INSERT INTO @Desired VALUES
@@ -76,7 +77,7 @@ INSERT INTO @Desired
 VALUES (N'Core_02_2:3-1', 10, N'', N'', N'非ABF材料', N'P+', N'判斷ABF Type', N'', N'');
 
 ;WITH MatrixCells AS (
-    SELECT matrix.band_order, matrix.band_label,
+    SELECT matrix.band_order, matrix.low_bound, matrix.upper_bound,
            cell.material_order, cell.material_name, cell.grade
     FROM @AreaMatrix AS matrix
     CROSS APPLY (VALUES
@@ -90,13 +91,37 @@ VALUES (N'Core_02_2:3-1', 10, N'', N'', N'非ABF材料', N'P+', N'判斷ABF Type
         (8, N'GXT31', matrix.GXT31),
         (9, N'GX92',  matrix.GX92)
     ) AS cell(material_order, material_name, grade)
+),
+TaggedCells AS (
+    SELECT *, band_order - ROW_NUMBER() OVER (
+        PARTITION BY material_order, grade ORDER BY band_order
+    ) AS consecutive_group
+    FROM MatrixCells
+),
+GroupedRanges AS (
+    SELECT material_order, material_name, grade, consecutive_group,
+           MIN(band_order) AS first_band, MAX(band_order) AS last_band
+    FROM TaggedCells
+    GROUP BY material_order, material_name, grade, consecutive_group
+),
+MergedRanges AS (
+    SELECT grouped.material_order, grouped.material_name, grouped.grade,
+           grouped.first_band,
+           first_row.low_bound,
+           last_row.upper_bound,
+           ROW_NUMBER() OVER (PARTITION BY grouped.material_order ORDER BY grouped.first_band) AS branch_index
+    FROM GroupedRanges AS grouped
+    JOIN @AreaMatrix AS first_row ON first_row.band_order = grouped.first_band
+    JOIN @AreaMatrix AS last_row ON last_row.band_order = grouped.last_band
 )
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
-SELECT CONCAT(N'Core_02_2:4-', material_order), band_order,
-       N'', N'', band_label, grade,
-       material_name, N'', N''
-FROM MatrixCells;
+SELECT CONCAT(N'Core_02_2:4-', material_order), branch_index,
+       N'', N'',
+       CASE WHEN upper_bound = N'*' THEN CONCAT(N'>=', low_bound)
+            ELSE CONCAT(low_bound, N'~<', upper_bound) END,
+       grade, material_name, N'', N''
+FROM MergedRanges;
 
 SET XACT_ABORT ON;
 

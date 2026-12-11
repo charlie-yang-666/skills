@@ -298,9 +298,13 @@ def block_04_rdpm_grade(session_data=None):
         missing_nodes = known_materials - set(rules_by_material)
         if missing_nodes:
             raise RuntimeError(f'Missing fourth-level area rules for ABF types: {sorted(missing_nodes)}.')
-        incomplete_nodes = {material: len(rules) for material, rules in rules_by_material.items() if len(rules) != 6}
-        if incomplete_nodes:
-            raise RuntimeError(f'Expected six fourth-level area branches per ABF type; found {incomplete_nodes}.')
+        for material, rules in rules_by_material.items():
+            ordered_rules = sorted(rules, key=lambda rule: rule[0])
+            if ordered_rules[0][0] != 0 or ordered_rules[-1][1] is not None or any(
+                lower is None or previous_upper != lower
+                for (_, previous_upper, _), (lower, _, _) in zip(ordered_rules, ordered_rules[1:])
+            ):
+                raise RuntimeError(f'Fourth-level area ranges for {material} must continuously cover 0 and above.')
         print(f'[RDPM_4][H3] hierarchical FlowNodeConfig: ABF types={len(material_nodes)}, area rows={len(area_rule_rows)}')
 
         def _is_missing(value):
