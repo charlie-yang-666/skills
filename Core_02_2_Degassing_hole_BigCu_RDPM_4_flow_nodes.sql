@@ -1,7 +1,7 @@
 -- FlowNodeConfig update for Core_02_2 RDPM_4.
 -- The six-row matrix below is the maintainable source for ABF material/area grades.
--- The third-level node classifies ABF Type, then routes to a fourth-level area node per type.
--- Consecutive area bands with the same grade are merged into one fourth-level branch.
+-- The third-level node handles blank/ABF/non-ABF layerA values and routes ABF types to level four.
+-- Consecutive numeric area bands with the same grade are merged; N/A area uses a level-five hole check.
 -- The decision node labels are stored in memo; ABF type and area-range labels are stored in remark.
 -- Area ranges use inclusive lower and exclusive upper bounds. threshold_value, operator, and
 -- parameter_remark remain blank for the ABF type and area rows.
@@ -48,14 +48,11 @@ INSERT INTO @AreaMatrix VALUES
 -- Factory routes and the fixed exceptional cases.
 INSERT INTO @Desired VALUES
 (N'Core_02_2:1-1', 1, N'', N'', N'S2/S2A/S3/YM/KF', N'', N'判斷廠區', N'', N'Core_02_2:2-1'),
-(N'Core_02_2:1-1', 2, N'', N'', N'H3', N'', N'判斷廠區', N'', N'Core_02_2:2-2'),
+(N'Core_02_2:1-1', 2, N'', N'', N'H3', N'', N'判斷廠區', N'', N'Core_02_2:3-1'),
 (N'Core_02_2:2-1', 1, N'', N'', N'空白或N/A', N'M', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-1', 2, N'', N'', N'>40', N'P+', N'判斷大銅面面積', N'', N''),
 (N'Core_02_2:2-1', 3, N'', N'', N'<=40', N'M', N'判斷大銅面面積', N'', N''),
-(N'Core_02_2:2-1', 4, N'', N'', N'非數字', N'?', N'判斷大銅面面積', N'', N''),
-(N'Core_02_2:2-2', 1, N'', N'', N'大銅面面積為0且除氣孔空白', N'M', N'判斷大銅面面積', N'', N''),
-(N'Core_02_2:2-2', 2, N'', N'', N'大銅面面積為0且除氣孔有值', N'P+', N'判斷大銅面面積', N'', N''),
-(N'Core_02_2:2-2', 4, N'', N'', N'ABF Type', N'', N'判斷ABF Type', N'', N'Core_02_2:3-1');
+(N'Core_02_2:2-1', 4, N'', N'', N'非數字', N'?', N'判斷大銅面面積', N'', N'');
 
 ;WITH Materials AS (
     SELECT material.material_order, material.material_name
@@ -67,14 +64,16 @@ INSERT INTO @Desired VALUES
 )
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
-SELECT N'Core_02_2:3-1', material_order,
+SELECT N'Core_02_2:3-1', 1 + material_order,
        N'', N'', material_name, N'', N'判斷ABF Type', N'',
        CONCAT(N'Core_02_2:4-', material_order)
 FROM Materials;
 
 INSERT INTO @Desired
     (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
-VALUES (N'Core_02_2:3-1', 10, N'', N'', N'非ABF材料', N'P+', N'判斷ABF Type', N'', N'');
+VALUES
+    (N'Core_02_2:3-1', 1, N'', N'', N'空白', N'M', N'判斷ABF Type', N'', N''),
+    (N'Core_02_2:3-1', 11, N'', N'', N'不在ABF Type表上', N'P+', N'判斷ABF Type', N'', N'');
 
 ;WITH MatrixCells AS (
     SELECT matrix.band_order, matrix.low_bound, matrix.upper_bound,
@@ -123,6 +122,39 @@ SELECT CONCAT(N'Core_02_2:4-', material_order), branch_index,
        grade, material_name, N'', N''
 FROM MergedRanges;
 
+;WITH Materials AS (
+    SELECT material.material_order, material.material_name
+    FROM (VALUES
+        (1, N'GX3'), (2, N'GX13R'), (3, N'GZ41'),
+        (4, N'NX04H'), (5, N'GL102'), (6, N'GL107'),
+        (7, N'GL114'), (8, N'GXT31'), (9, N'GX92')
+    ) AS material(material_order, material_name)
+),
+AreaCounts AS (
+    SELECT node_id, MAX(branch_index) AS last_area_branch
+    FROM @Desired
+    WHERE node_id LIKE N'Core[_]02[_]2:4-%'
+    GROUP BY node_id
+)
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+SELECT CONCAT(N'Core_02_2:4-', material.material_order),
+       areas.last_area_branch + special.branch_offset,
+       N'', N'', special.remark, special.true_value, material.material_name, N'', special.next_node_id
+FROM Materials AS material
+JOIN AreaCounts AS areas
+  ON areas.node_id = CONCAT(N'Core_02_2:4-', material.material_order)
+CROSS APPLY (VALUES
+    (1, N'N/A or N.A.', N'', N'Core_02_2:5-1'),
+    (2, N'其他', N'?', N'')
+) AS special(branch_offset, remark, true_value, next_node_id);
+
+INSERT INTO @Desired
+    (node_id, branch_index, threshold_value, [operator], remark, true_value, memo, parameter_remark, next_node_id)
+VALUES
+    (N'Core_02_2:5-1', 1, N'', N'', N'N/A or N.A.', N'M', N'判斷Structure層別', N'', N''),
+    (N'Core_02_2:5-1', 2, N'', N'', N'不為N/A且不為N.A.', N'P+', N'判斷Structure層別', N'', N'');
+
 SET XACT_ABORT ON;
 
 BEGIN TRY
@@ -164,13 +196,14 @@ BEGIN TRY
           AND target.branch_index = desired.branch_index
     );
 
-    -- Remove obsolete branch-3 type checks, stale routes, and obsolete fourth-level area rows.
+    -- Remove obsolete H3 routes/type branches and stale fourth-/fifth-level decision rows.
     DELETE target
     FROM [TPLM].[dbo].[FlowNodeConfig] AS target
     WHERE (
-            (target.node_id = N'Core_02_2:2-2' AND (target.branch_index = 3 OR target.branch_index >= 5))
+            target.node_id = N'Core_02_2:2-2'
             OR target.node_id LIKE N'Core[_]02[_]2:3-%'
             OR target.node_id LIKE N'Core[_]02[_]2:4-%'
+            OR target.node_id LIKE N'Core[_]02[_]2:5-%'
           )
       AND NOT EXISTS (
           SELECT 1 FROM @Desired AS desired

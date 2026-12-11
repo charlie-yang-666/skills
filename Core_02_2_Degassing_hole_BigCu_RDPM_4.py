@@ -39,7 +39,7 @@ def _build_layer_structure_fields(layer_count):
 
 def _find_bigcu_material(customer_rm, known_materials):
     """Return the SQL-configured BigCu material contained in the customer value."""
-    material_text = str(customer_rm or '').upper()
+    material_text = re.sub(r'[^A-Z0-9]+', '', str(customer_rm or '').upper())
     return next((m for m in sorted(known_materials, key=len, reverse=True) if m in material_text), None)
 
 
@@ -216,7 +216,7 @@ def block_04_rdpm_grade(session_data=None):
             values = []
             for layer in layer_names:
                 v = _stru_map.get(layer)
-                values.append(v if v else '')
+                values.append('' if v is None else v)
             return values
 
         all_values = get_stru_values_list(selected_hole_fields)
@@ -226,8 +226,6 @@ def block_04_rdpm_grade(session_data=None):
         area_values = get_stru_values_list(layer_structure_fields)
         values = area_values  # 回傳只包含 layer 對照選中的面積欄位
         print(f'[RDPM_4][H3] area fields: selected={len(area_values)}, found={sum(bool(str(v).strip()) for v in area_values)}')
-        area_100 = math.pi * (100 / 2) ** 2
-
         # layerA1-layerA50 與 structure 欄位依提供的對照同存於 Structurestorevalue。
         # 每一個選中的大銅面欄位都讀取其對應 layerA 材料值。
         customer_RM = get_stru_values_list(material_layers)
@@ -237,7 +235,7 @@ def block_04_rdpm_grade(session_data=None):
         cursor.execute("""
             SELECT branch_index, remark AS material, next_node_id
             FROM [TPLM].[dbo].[FlowNodeConfig]
-            WHERE node_id = ? AND branch_index BETWEEN 1 AND 9
+            WHERE node_id = ? AND branch_index BETWEEN 2 AND 10
             ORDER BY branch_index
         """, 'Core_02_2:3-1')
         material_rows = cursor.fetchall()
@@ -260,14 +258,24 @@ def block_04_rdpm_grade(session_data=None):
         """, 'Core[_]02[_]2:4-%')
         area_rule_rows = cursor.fetchall()
         rules_by_material = {}
+        na_branch_by_material = {}
+        other_branch_by_material = {}
         material_by_node = {node_id: material for material, node_id in material_nodes.items()}
         for rule_row in area_rule_rows:
             node_id = str(rule_row.node_id or '').strip()
             material = material_by_node.get(node_id)
             area_band = str(rule_row.area_band or '').strip()
+            if not material:
+                raise ValueError(f"Unknown fourth-level FlowNodeConfig node {node_id!r}.")
+            if area_band == 'N/A or N.A.':
+                na_branch_by_material[material] = rule_row.branch_index
+                continue
+            if area_band == '其他':
+                other_branch_by_material[material] = rule_row.branch_index
+                continue
             range_match = re.fullmatch(r'(\d+(?:\.\d+)?)\s*~\s*<\s*(\d+(?:\.\d+)?)', area_band)
             open_match = re.fullmatch(r'>=\s*(\d+(?:\.\d+)?)', area_band)
-            if not material or not (range_match or open_match):
+            if not (range_match or open_match):
                 raise ValueError(f"Invalid FlowNodeConfig area remark at {node_id} branch {rule_row.branch_index}: {area_band!r}.")
             if range_match:
                 low, up = map(float, range_match.groups())
@@ -283,6 +291,9 @@ def block_04_rdpm_grade(session_data=None):
         missing_nodes = known_materials - set(rules_by_material)
         if missing_nodes:
             raise RuntimeError(f'Missing fourth-level area rules for ABF types: {sorted(missing_nodes)}.')
+        missing_special = (known_materials - set(na_branch_by_material)) | (known_materials - set(other_branch_by_material))
+        if missing_special:
+            raise RuntimeError(f'Missing N/A or other-area branches for ABF types: {sorted(missing_special)}.')
         for material, rules in rules_by_material.items():
             ordered_rules = sorted(rules, key=lambda rule: rule[0])
             if ordered_rules[0][0] != 0 or ordered_rules[-1][1] is not None or any(
@@ -292,61 +303,45 @@ def block_04_rdpm_grade(session_data=None):
                 raise RuntimeError(f'Fourth-level area ranges for {material} must continuously cover 0 and above.')
         print(f'[RDPM_4][H3] hierarchical FlowNodeConfig: ABF types={len(material_nodes)}, area rows={len(area_rule_rows)}')
 
-        def _is_missing(value):
-            return value is None or str(value).strip().upper() in ('', 'N/A', 'N.A.', 'NA', 'NONE', 'NULL')
+        def _is_na(value):
+            return str(value or '').strip().upper() in ('N/A', 'N.A.')
 
-        def _parse_area(value):
-            text = str(value or '').strip().replace(',', '')
+        def _classify_area(value):
+            text = '' if value is None else str(value).strip().replace(',', '')
+            if text.upper() in ('N/A', 'N.A.'):
+                return 'na', None
             dimensions = re.fullmatch(r'(\d+(?:\.\d+)?)\s*[xX]\s*(\d+(?:\.\d+)?)', text)
             if dimensions:
-                return float(dimensions.group(1)) * float(dimensions.group(2))
+                area = float(dimensions.group(1)) * float(dimensions.group(2))
+                return ('numeric', area) if math.isfinite(area) else ('other', None)
             try:
-                return float(text)
-            except (TypeError, ValueError):
-                return 0
+                area = float(text)
+                return ('numeric', area) if math.isfinite(area) else ('other', None)
+            except ValueError:
+                return 'other', None
 
         def _h3_rank(material_value, area_value, hole_value):
-            material = _find_bigcu_material(material_value, known_materials)
+            material_text = '' if material_value is None else str(material_value).strip()
+            if not material_text:
+                return _T('Core_02_2:3-1', 1)
+
+            material = _find_bigcu_material(material_text, known_materials)
             if material is None:
-                return _T('Core_02_2:3-1', 10)
+                return _T('Core_02_2:3-1', 11)
 
-            area = _parse_area(area_value)
-            if area == 0:
-                branch = 1 if _is_missing(hole_value) else 2
-                return _T('Core_02_2:2-2', branch)
-
-            grade = _lookup_bigcu_grade(material, area, rules_by_material)
-            if grade is None:
-                print(f'[RDPM_4][H3] no FlowNodeConfig area range: material={material!r}, area={area!r}')
-            return grade
-
-        def _best_rank(ranks):
-            priority = {'?': 0, 'R': 1, 'D': 2, 'P+': 3, 'P': 4, 'M': 5}
-            return min(ranks, key=lambda value: priority.get(value, 5))
+            area_kind, area = _classify_area(area_value)
+            if area_kind == 'numeric':
+                grade = _lookup_bigcu_grade(material, area, rules_by_material)
+                if grade is None:
+                    print(f'[RDPM_4][H3] no FlowNodeConfig area range: material={material!r}, area={area!r}')
+                return grade
+            if area_kind == 'na':
+                branch = 1 if _is_na(hole_value) else 2
+                return _T('Core_02_2:5-1', branch)
+            return _T(material_nodes[material], other_branch_by_material[material])
 
         for i in range(len(material_layers)):
-            current_material = _find_bigcu_material(customer_RM[i], known_materials)
-
-            if i == 0:
-                rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
-            else:
-                previous_material = _find_bigcu_material(customer_RM[i - 1], known_materials)
-                if current_material and previous_material:
-                    area = _parse_area(area_values[i])
-                    if area == 0:
-                        rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
-                    else:
-                        applicable = [
-                            grade for grade in (
-                                _lookup_bigcu_grade(current_material, area, rules_by_material),
-                                _lookup_bigcu_grade(previous_material, area, rules_by_material),
-                            ) if grade is not None
-                        ]
-                        rank = _best_rank(applicable) if applicable else None
-                        if rank is None:
-                            print(f'[RDPM_4][H3] no FlowNodeConfig area range for current/previous materials at area={area!r}')
-                else:
-                    rank = _T('Core_02_2:3-1', 10)
+            rank = _h3_rank(customer_RM[i], area_values[i], all_values[i])
 
             if rank is not None:
                 RDPM4_temp.append(rank)
